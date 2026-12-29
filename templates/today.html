@@ -1,4 +1,6 @@
-{# Widok bieżącego dnia: zadania, statystyki, nawyki i notatka dzienna. #}
+{# Widok bieżącego dnia: zadania, statystyki, nawyki i notatka dzienna.
+   Flask przekazuje tu obiekty i liczniki; Jinja2 wypisuje wartości bezpośrednio
+   do HTML, a domyślne escapowanie chroni tekst użytkownika przed wstrzyknięciem HTML. #}
 {% extends "base.html" %}
 {% block title %}Dzisiaj – LifeTrack{% endblock %}
 {% block content %}
@@ -7,6 +9,7 @@
   <div class="date-chip">{{ today.strftime('%d.%m.%Y') }}</div>
 </header>
 <div class="row g-3 mb-4">
+  {# Liczniki zostały obliczone w Pythonie, aby ten szablon skupiał się na widoku. #}
   <div class="col-md-4"><div class="metric-card"><i class="bi bi-check2-circle"></i><div><strong>{{ done_count }}</strong><span>wykonane zadania</span></div></div></div>
   <div class="col-md-4"><div class="metric-card"><i class="bi bi-hourglass"></i><div><strong>{{ remaining_count }}</strong><span>pozostałe zadania</span></div></div></div>
   <div class="col-md-4"><div class="metric-card"><i class="bi bi-speedometer2"></i><div><strong>{{ completion }}%</strong><span>realizacja planu</span></div></div></div>
@@ -15,14 +18,19 @@
   <div class="col-lg-7">
     <section class="card section-card">
       <div class="card-header-flex"><h2>Plan dnia</h2><button class="btn btn-sm btn-sage" data-bs-toggle="collapse" data-bs-target="#quickTask"><i class="bi bi-plus"></i> Dodaj zadanie</button></div>
+      {# Formularz POST zmienia bazę; token CSRF ukryty w polu musi pasować do
+         tokenu w sesji. Pusta zmienna task wybiera wartości startowe pól include. #}
       <form id="quickTask" class="collapse quick-form" method="post" action="{{ url_for('quick_task') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         {% set task = none %}
         {% include "_task_form_fields.html" %}
         <div class="text-end mt-3"><button class="btn btn-sage">Zapisz</button></div>
       </form>
+      {# Pętla renderuje jeden wiersz na zadanie; else Jinja2 działa, gdy lista jest pusta. #}
       {% for task in tasks %}
       <div class="task-row">
+        {# Każde odhaczenie jest osobnym POST z datą wystąpienia i nowym statusem.
+           Warunek przełącza między wykonane i zaplanowane. #}
         <form method="post" action="{{ url_for('task_status', task_id=task.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="occurrence_date" value="{{ task.date }}">
@@ -32,6 +40,8 @@
         <div class="task-main"><strong class="{{ 'text-decoration-line-through' if task.status == 'wykonane' }}">{{ task.name }}</strong><small>{{ task.time or 'Bez określonej godziny' }} · {{ task.category_name or 'Bez kategorii' }}</small></div>
         <span class="priority-dot priority-{{ task.priority }}" title="Priorytet {{ task.priority }}"></span>
         <a class="icon-btn" href="{{ url_for('task_edit', task_id=task.id) }}" aria-label="Edytuj zadanie"><i class="bi bi-pencil"></i></a>
+        {# Usuwanie jest POST, aby zwykłe otwarcie linku GET nie zmieniło danych;
+           confirm() prosi użytkownika o dodatkowe potwierdzenie w przeglądarce. #}
         <form method="post" action="{{ url_for('task_delete', task_id=task.id) }}" onsubmit="return confirm('Usunąć zadanie?')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="icon-btn" aria-label="Usuń zadanie"><i class="bi bi-trash"></i></button></form>
       </div>
       {% else %}
@@ -40,6 +50,7 @@
     </section>
     <section class="card section-card mt-4">
       <h2>Zbliżające się terminy</h2>
+      {# Zbliżające się terminy również mają gałąź else dla pustej listy. #}
       {% for task in upcoming %}<div class="compact-row"><span>{{ task.name }}</span><small>{{ task.due_date }}</small></div>
       {% else %}<p class="empty-state">Brak terminów w najbliższych 7 dniach.</p>{% endfor %}
     </section>
@@ -47,6 +58,8 @@
   <div class="col-lg-5">
     <section class="card section-card">
       <div class="card-header-flex"><h2>Nawyki na dziś</h2><a class="btn btn-sm btn-outline-sage" href="{{ url_for('goals') }}">Zobacz wszystkie</a></div>
+      {# Obecność log_value oznacza, że nawyk został dziś odhaczony; wartość 0
+         w formularzu cofnie wpis, a wartość 1 go utworzy. #}
       {% for habit in habits %}
       <form method="post" action="{{ url_for('habit_log', habit_id=habit.id) }}" class="habit-row">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -58,6 +71,8 @@
     </section>
     <section class="card section-card mt-4">
       <h2>Najbliższe cele</h2>
+      {# Procent jest obliczany w Jinja2 z bieżącej wartości i celu; pasek
+         wizualny ograniczamy do 100%, nawet jeśli postęp przekroczył cel. #}
       {% for goal in goals %}
       {% set progress = ((goal.current_value / goal.target_value * 100) if goal.target_value else 0)|round|int %}
       <div class="goal-mini"><div class="d-flex justify-content-between"><strong>{{ goal.name }}</strong><span>{{ progress }}%</span></div><div class="progress"><div class="progress-bar" style="width: {{ [progress, 100]|min }}%"></div></div></div>
@@ -65,6 +80,8 @@
     </section>
     <section class="card section-card mt-4">
       <h2>Notatka dzienna</h2>
+      {# Data i treść notatki są wysyłane metodą POST; istniejąca treść wypełnia
+         textarea, a brak notatki daje pusty tekst. #}
       <form method="post" action="{{ url_for('notes_save') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="date" value="{{ today.isoformat() }}">
         <textarea class="form-control mb-2" name="content" rows="4" placeholder="Krótki zapis z dnia">{{ note.content if note else '' }}</textarea>

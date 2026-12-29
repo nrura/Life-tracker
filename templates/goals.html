@@ -1,4 +1,6 @@
-{# Widok Celów i nawyków: formularz celów, realizacje, nawyki i ich historia. #}
+{# Widok celów i nawyków: formularz, realizacje, nawyki i ich historia.
+   Dane są pobrane w Pythonie, przekazane jako argumenty render_template(), a
+   wyrażenia Jinja2 poniżej zamieniają rekordy SQLite na HTML. #}
 {% extends "base.html" %}
 {% block title %}Cele i nawyki – LifeTrack{% endblock %}
 {% block content %}
@@ -7,6 +9,8 @@
 <section class="card section-card mb-4">
   <h2>Pomysły na cel</h2>
   <div class="row g-2">
+    {# Stałe propozycje są iterowane w szablonie; link GET przekazuje wartości
+       przez query string, aby serwer mógł nimi wypełnić formularz domyślny. #}
     {% for name, target, unit, category in [
       ('Przeczytać książki', 12, 'książek', 'Czytanie'),
       ('Zrobić treningi', 3, 'treningów', 'Aktywność fizyczna'),
@@ -23,6 +27,8 @@
   <h2>Dodaj cel lub nawyk</h2>
   {# Formularz celów nie zawiera już wyboru rodzaju — zakładka ma wspólną nazwę
      i obsługuje cele oraz osobną sekcję nawyków. #}
+  {# POST tworzy cel. Pole name w każdym inputie staje się kluczem w request.form;
+     hidden csrf_token nie jest widoczny, ale backend porównuje go z sesją. #}
   <form method="post" class="row g-3">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="col-md-5"><label class="form-label">Nazwa</label><input class="form-control" name="name" value="{{ defaults.name }}" placeholder="Np. Czytać codziennie" required></div>
@@ -35,6 +41,8 @@
     <div class="col-12 text-end"><button class="btn btn-sage">Dodaj</button></div>
   </form>
   <hr>
+  {# Osobny POST dodaje kategorię. Maksymalna długość pomaga w przeglądarce,
+     natomiast walidacja i sprawdzenie duplikatu nadal odbywają się na serwerze. #}
   <form action="{{ url_for('categories') }}" method="post" class="row g-2 align-items-end">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="col-md-8"><label class="form-label">Dodaj własną kategorię</label><input class="form-control" name="name" maxlength="80" placeholder="Nazwa kategorii" required></div>
@@ -47,6 +55,8 @@
     <section class="card section-card h-100">
       <h2>Moje cele</h2>
       <div class="row g-3">
+        {# Każdy rekord celu tworzy kartę. progress jest procentem, a warunek
+           chroni przed dzieleniem przez zero przy braku celu liczbowego. #}
         {% for goal in goals %}
         {% set progress = ((goal.current_value / goal.target_value * 100) if goal.target_value else 0)|round|int %}
         <div class="col-md-6"><article class="goal-card card">
@@ -56,10 +66,14 @@
           <div class="progress mb-3"><div class="progress-bar" style="width: {{ [progress, 100]|min }}%"></div></div>
           {% if goal.end_date %}<small class="text-muted d-block mb-2">Termin: {{ goal.end_date }}</small>{% endif %}
           <button class="btn btn-sm btn-outline-sage" type="button" data-bs-toggle="modal" data-bs-target="#progressGoal{{ goal.id }}"><i class="bi bi-plus-circle"></i> Dodaj postęp</button>
+          {# Słownik goal_entries jest indeksowany ID celu, dzięki czemu pokazujemy
+             wyłącznie powiązaną historię; pusta lista ukrywa sekcję historii. #}
           {% if goal_entries[goal.id] %}
           <hr>
           <small class="text-muted d-block mb-2">Historia realizacji</small>
           {% for entry in goal_entries[goal.id] %}
+          {# Każdy wpis ma formularze POST do edycji/usunięcia. ID w URL wybiera
+             konkretny wpis, a backend ponownie sprawdza właściciela przez relację celu. #}
           <div class="goal-entry mb-2">
             <div class="d-flex justify-content-between align-items-start">
               <div><strong>{{ entry.value }} {{ goal.unit }}</strong><small class="d-block text-muted">{{ entry.entry_date }}{% if entry.title %} · {{ entry.title }}{% endif %}</small></div>
@@ -99,6 +113,8 @@
         <div class="col-md-7"><input class="form-control form-control-sm" name="name" placeholder="Nazwa nawyku" required></div>
         <div class="col-md-5"><button class="btn btn-sm btn-outline-sage w-100">Dodaj nawyk</button></div>
       </form>
+      {# Dla każdego aktywnego nawyku formularz wysyła 0, jeśli już jest zalogowany,
+         albo 1, aby go odhaczyć. Endpoint zapisuje lub usuwa log danego dnia. #}
       {% for habit in habits %}
       <form method="post" action="{{ url_for('habit_log', habit_id=habit.id) }}" class="habit-row">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="value" value="{{ '0' if habit.log_value is not none else '1' }}">
@@ -114,6 +130,8 @@
     </section>
   </div>
 </div>
+{# Pętla tworzy osobny modal i unikalne ID dla każdego celu. Formularz modalny
+   zapisuje wpis postępu jako POST, a backend aktualizuje bieżącą sumę. #}
 {% for goal in goals %}
 <div class="modal fade" id="progressGoal{{ goal.id }}" tabindex="-1" aria-labelledby="progressGoalLabel{{ goal.id }}" aria-hidden="true">
   <div class="modal-dialog">
@@ -125,6 +143,9 @@
       <div class="modal-body row g-3">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="col-md-6"><label class="form-label">Data</label><input class="form-control" type="date" name="entry_date" value="{{ today.isoformat() }}" required></div>
+        {# W zależności od kategorii formularz pokazuje specjalistyczne pola.
+           if/elif/else to rozgałęzienie Jinja2 wykonywane podczas renderowania,
+           nie po stronie przeglądarki. #}
         {% if goal.category_name == 'Czytanie' %}
           {% set default_reading = '1' if 'książ' in (goal.unit or '')|lower else '' %}
           <div class="col-md-6"><label class="form-label">Wartość realizacji</label><input class="form-control" type="number" min="0.01" step="any" name="value" value="{{ default_reading }}" required></div>

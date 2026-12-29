@@ -1,9 +1,12 @@
-{# Formularz edycji zadania wykorzystuje ten sam szablon pól co dodawanie. #}
+{# Formularz edycji zadania wykorzystuje te same pola co formularz dodawania.
+   task i categories pochodzą z bazy i zostały przekazane z endpointu Flask. #}
 {% extends "base.html" %}
 {% block title %}Edytuj zadanie – LifeTrack{% endblock %}
 {% block content %}
 <header class="page-header"><div><span class="eyebrow">Zadanie</span><h1>Edytuj zadanie</h1></div></header>
 <section class="card section-card task-edit-card">
+  {# POST zapisuje zmianę; token CSRF chroni żądanie, a include ponownie używa
+     wspólnego fragmentu pól zamiast kopiować jego HTML. #}
   <form method="post" class="row g-3">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% include "_task_form_fields.html" %}

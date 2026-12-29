@@ -1,5 +1,7 @@
-# Testy Flask/Test Client sprawdzają routing, SQLite i zachowanie formularzy.
-# Każdy test używa tymczasowej bazy, dlatego nie kasuje danych użytkownika.
+# Testy Flask/Test Client sprawdzają routing, SQLite, walidację i formularze.
+# json odczytuje dane wykresu; re wyszukuje osadzony JSON; sqlite3 tworzy
+# starą bazę do testu migracji. date/timedelta przygotowują przewidywalne daty,
+# pytest dostarcza fixture, a app_module/database to testowane moduły projektu.
 import json
 import re
 import sqlite3
@@ -13,6 +15,16 @@ import database
 
 @pytest.fixture()
 def client(tmp_path):
+    """Tworzy klienta Flask z izolowaną bazą tymczasową dla jednego testu.
+
+    tmp_path jest fixture pytest wskazującym unikalny katalog testu. Konfiguracja
+    TESTING włącza tryb testowy Flask, init_db tworzy tabele, a yield udostępnia
+    klienta HTTP; po zakończeniu pytest zamyka jego kontekst.
+
+    Argumenty: tmp_path — tymczasowy katalog pytest.
+    Zwraca: klienta testowego udostępnionego przez fixture.
+    """
+    # Podmiana ścieżki nie dotyka pliku bazy używanego przy zwykłym uruchomieniu.
     database.DATABASE = tmp_path / "test.db"
     app_module.app.config.update(TESTING=True, SECRET_KEY="test-secret")
     app_module.init_db()
@@ -21,6 +33,15 @@ def client(tmp_path):
 
 
 def start(client):
+    """Otwiera stronę początkową i zwraca token CSRF oraz ID anonimowego profilu.
+
+    Test Client zachowuje cookie między żądaniami. session_transaction daje
+    kontrolowany dostęp do podpisanej sesji, by testy mogły wysłać token POST.
+
+    Argumenty: client — klient Flask z fixture.
+    Zwraca: parę (token CSRF, ID profilu).
+    """
+    # GET / powinien utworzyć profil przed przekierowaniem do strony Dzisiaj.
     response = client.get("/")
     assert response.status_code == 302
     assert response.headers["Location"].endswith("/today")
@@ -29,6 +50,14 @@ def start(client):
 
 
 def test_anonymous_profiles_open_today_and_are_isolated(client):
+    """Sprawdza tworzenie anonimowej sesji, cookie oraz izolację przeglądarek.
+
+    Dwa Flask Test Clienty symulują niezależne przeglądarki. Pierwszy zapisuje
+    zadanie, a drugi nie może go odczytać ani użyć tras dawnego logowania.
+
+    Argumenty: client — klient Flask przygotowany przez fixture.
+    Zwraca: None; niepowodzenie dowolnej asercji oznacza błąd testu.
+    """
     csrf_token, first_user_id = start(client)
     assert client.get("/today").status_code == 200
     cookie = client.get("/").headers.get("Set-Cookie", "")
@@ -42,6 +71,7 @@ def test_anonymous_profiles_open_today_and_are_isolated(client):
     assert today_page.count("<nav") == 1
     assert all(name in today_page for name in ("Dzisiaj", "Kalendarz", "Cele i nawyki", "Statystyki"))
 
+    # Mutujący endpoint wymaga CSRF tokenu i tworzy dane w profilu pierwszego klienta.
     first_task = client.post("/quick/task", data={
         "csrf_token": csrf_token, "name": "Prywatne zadanie", "priority": "2"
     })
@@ -53,8 +83,17 @@ def test_anonymous_profiles_open_today_and_are_isolated(client):
 
 
 def test_today_task_create_edit_complete_delete_and_deadline(client):
+    """Testuje pełny cykl zadania: utworzenie, odczyt, edycję, status i usunięcie.
+
+    Pobranie kategorii przez SELECT sprawdza relację użytkownik-kategoria;
+    kolejne żądania POST przechodzą przez routing i walidację aplikacji.
+
+    Argumenty: client — klient Flask przygotowany przez fixture.
+    Zwraca: None; sprawdza statusy HTTP i zapisane wartości w bazie.
+    """
     csrf_token, user_id = start(client)
     db = database.get_db()
+    # Parametry ? przekazują user_id i nazwę oddzielnie od zapytania SQL.
     category_id = db.execute(
         "SELECT id FROM categories WHERE user_id = ? AND name = ?",
         (user_id, "Nauka"),
@@ -104,6 +143,14 @@ def test_today_task_create_edit_complete_delete_and_deadline(client):
 
 
 def test_weekly_and_daily_occurrences_keep_independent_status(client):
+    """Sprawdza generowanie dni cyklu i niezależny status każdego wystąpienia.
+
+    POST tworzy dwa zadania cykliczne, a tasks_for_range rozwija je w daty.
+    Zmiana jednego dnia powinna zapisać osobny rekord task_occurrences.
+
+    Argumenty: client — klient Flask przygotowany przez fixture.
+    Zwraca: None; asercje porównują daty i statusy wystąpień.
+    """
     csrf_token, user_id = start(client)
     db = database.get_db()
     monday = date(2026, 2, 2)
@@ -155,6 +202,14 @@ def test_weekly_and_daily_occurrences_keep_independent_status(client):
 
 
 def test_custom_categories_are_added_without_duplicates(client):
+    """Potwierdza dodanie kategorii i odrzucanie duplikatów bez względu na case.
+
+    Zapytanie COUNT(*) weryfikuje liczbę rekordów w SQLite, a widok HTML
+    potwierdza, że kategoria jest przekazywana do formularza celów.
+
+    Argumenty: client — klient Flask przygotowany przez fixture.
+    Zwraca: None; asercje wykrywają duplikaty lub brak kategorii w widoku.
+    """
     csrf_token, user_id = start(client)
     response = client.post("/categories", data={
         "csrf_token": csrf_token, "name": "Ogród"
@@ -171,6 +226,14 @@ def test_custom_categories_are_added_without_duplicates(client):
 
 
 def test_universal_goal_habit_forms_progress_and_history(client):
+    """Sprawdza tworzenie celu i nawyku, zapis postępu oraz cofnięcie logu.
+
+    Odczyty SQL potwierdzają, że formularze zapisały wartości w odpowiednich
+    tabelach i że current_value odpowiada historii realizacji.
+
+    Argumenty: client — klient Flask przygotowany przez fixture.
+    Zwraca: None; asercje sprawdzają rekordy celu, nawyku i logu.
+    """
     csrf_token, user_id = start(client)
     goal_response = client.post("/goals", data={
         "csrf_token": csrf_token,
@@ -220,6 +283,14 @@ def test_universal_goal_habit_forms_progress_and_history(client):
 
 
 def test_statistics_filter_and_three_database_charts(client):
+    """Weryfikuje filtrowanie okresu, agregaty i dane trzech wykresów.
+
+    Test tworzy zadanie, cel i nawyk, a następnie sprawdza, że GET statystyk
+    zwraca canvas oraz prawidłowy JSON wygenerowany w szablonie.
+
+    Argumenty: client — klient Flask przygotowany przez fixture.
+    Zwraca: None; asercje sprawdzają odpowiedź oraz strukturę danych wykresów.
+    """
     csrf_token, user_id = start(client)
     db = database.get_db()
     category_id = db.execute(
@@ -260,6 +331,7 @@ def test_statistics_filter_and_three_database_charts(client):
     assert 'id="habitChart"' in page
     assert "Przeczytać rozdział" not in page
     assert "Czytanie" in page
+    # Regex wycina zawartość elementu JSON; json.loads odtwarza obiekt do asercji.
     habit_data = re.search(
         r'<script id="chartHabitData" type="application/json">(.*?)</script>', page
     )
@@ -271,6 +343,14 @@ def test_statistics_filter_and_three_database_charts(client):
 
 
 def test_task_and_goal_data_are_isolated_between_profiles(client):
+    """Upewnia się, że drugi profil nie może usuwać cudzych zadań ani celów.
+
+    Dla rekordów właściciela drugi klient wysyła poprawny token CSRF, ale
+    sprawdzenie własności powinno nadal zwrócić 404 i zachować dane.
+
+    Argumenty: client — klient Flask przygotowany przez fixture.
+    Zwraca: None; asercje potwierdzają brak dostępu do danych innego profilu.
+    """
     csrf_token, first_user_id = start(client)
     client.post("/quick/task", data={
         "csrf_token": csrf_token, "name": "Moje zadanie", "priority": "2"
@@ -307,6 +387,11 @@ def test_task_and_goal_data_are_isolated_between_profiles(client):
 
 
 def test_daily_note_is_saved_for_selected_day(client):
+    """Sprawdza POST notatki dla wybranej daty i odczyt z tabeli notes.
+
+    Argumenty: client — klient Flask przygotowany przez fixture.
+    Zwraca: None; asercja porównuje treść przechowaną w SQLite.
+    """
     csrf_token, user_id = start(client)
     selected_day = "2026-02-04"
     response = client.post("/notes/save", data={
@@ -323,6 +408,14 @@ def test_daily_note_is_saved_for_selected_day(client):
 
 
 def test_goal_period_end_dates_and_progress_entry_crud(client):
+    """Testuje koniec miesiąca kalendarzowego oraz CRUD wpisu postępu celu.
+
+    Dodanie, edycja i usunięcie wpisu sprawdzają także ponowne przeliczenie sumy
+    current_value, zamiast polegania na nieaktualnym liczniku.
+
+    Argumenty: client — klient Flask przygotowany przez fixture.
+    Zwraca: None; asercje kontrolują datę końcową i agregat postępu.
+    """
     csrf_token, user_id = start(client)
     db = database.get_db()
     response = client.post("/goals", data={
@@ -371,6 +464,11 @@ def test_goal_period_end_dates_and_progress_entry_crud(client):
 
 
 def test_task_without_time_and_selected_planner_date(client):
+    """Sprawdza, że pusta godzina zostaje NULL i planer zachowuje wybrany dzień.
+
+    Argumenty: client — klient Flask przygotowany przez fixture.
+    Zwraca: None; asercje sprawdzają rekord oraz wyrenderowany planer.
+    """
     csrf_token, user_id = start(client)
     response = client.post("/planner", data={
         "csrf_token": csrf_token,
@@ -391,6 +489,11 @@ def test_task_without_time_and_selected_planner_date(client):
 
 
 def test_category_specific_goal_entries(client):
+    """Sprawdza dodatkowe pola wpisów czytelniczych i finansowych.
+
+    Argumenty: client — klient Flask przygotowany przez fixture.
+    Zwraca: None; asercje sprawdzają wartości w tabeli goal_entries.
+    """
     csrf_token, user_id = start(client)
     db = database.get_db()
     reading_category = db.execute(
@@ -452,7 +555,17 @@ def test_category_specific_goal_entries(client):
 
 
 def test_legacy_users_and_data_survive_sqlite_migration(tmp_path):
+    """Potwierdza, że migracja dawnego schematu logowania zachowuje rekordy.
+
+    Test tworzy bazę w formacie historycznym, uruchamia init_db(), a następnie
+    odczytuje profile i notatki. PRAGMA foreign_key_check kontroluje relacje po
+    przebudowie tabeli users.
+
+    Argumenty: tmp_path — tymczasowy katalog pytest.
+    Zwraca: None; asercje potwierdzają zachowanie danych i spójność kluczy obcych.
+    """
     database.DATABASE = tmp_path / "legacy.db"
+    # Osobne połączenie tworzy uproszczony schemat sprzed przejścia na anonimy.
     with sqlite3.connect(database.DATABASE) as db:
         db.execute("""
             CREATE TABLE users (

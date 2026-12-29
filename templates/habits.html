@@ -1,9 +1,13 @@
-{# Stara nazwa trasy przekierowuje użytkownika do wspólnego widoku celów i nawyków. #}
+{# Widok pomocniczy/pozostałość starszego interfejsu nawyków. Aktualny endpoint
+   /habits w app.py przekierowuje do /goals; ten szablon zachowuje opis obecnych
+   pól i nie jest używany przez tę trasę. #}
 {% extends "base.html" %}
 {% block title %}Nawyki – LifeTrack{% endblock %}
 {% block content %}
 <header class="page-header"><div><span class="eyebrow">Codzienna regularność</span><h1>Nawyki</h1></div><button class="btn btn-sage" data-bs-toggle="collapse" data-bs-target="#habitForm"><i class="bi bi-plus"></i> Dodaj nawyk</button></header>
 <section id="habitForm" class="collapse card section-card mb-4">
+  {# Gdy widok zostanie użyty, POST tworzy nawyk; csrf_token potwierdza, że
+     formularz pochodzi z bieżącej sesji, a inputy niosą wartości przez name. #}
   <form method="post" class="row g-3">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="col-md-4"><input class="form-control" name="name" placeholder="Nazwa nawyku" required></div>
@@ -14,6 +18,7 @@
   </form>
 </section>
 <div class="row g-3">
+{# Pętla renderuje kartę każdego nawyku; {% else %} pokazuje komunikat dla pustej listy. #}
 {% for habit in habits %}
 <div class="col-md-6 col-xl-4"><article class="card habit-card">
   <div class="d-flex justify-content-between"><span class="category-pill" style="--pill: {{ habit.category_color or '#7A9B76' }}"><i class="bi bi-arrow-repeat"></i> {{ habit.category_name or habit.habit_type }}</span>{% if habit.log_value is not none %}<span class="badge bg-sage">Wykonano dziś</span>{% endif %}</div>

@@ -1,15 +1,20 @@
-{# Widok planera wyświetla zadania wybranego dnia i udostępnia wspólny formularz. #}
+{# Widok planera wyświetla zadania wybranego dnia i udostępnia wspólny formularz.
+   selected_date, tasks, categories i note są danymi przekazanymi z endpointu Flask. #}
 {% extends "base.html" %}
 {% block title %}Plan dnia – LifeTrack{% endblock %}
 {% block content %}
 <header class="page-header">
   <div><span class="eyebrow">Kalendarz · plan dnia</span><h1>{{ selected_date.strftime('%d.%m.%Y') }}</h1></div>
+  {# GET zapisuje wybór dnia w adresie URL, co pozwala odświeżać i udostępniać
+     konkretną datę bez zmiany danych w bazie. #}
   <form method="get"><input type="date" class="form-control" name="date" value="{{ selected_date.isoformat() }}" onchange="this.form.submit()" aria-label="Wybierz dzień"></form>
 </header>
 <div class="row g-4">
   <div class="col-lg-8">
     <section class="card section-card">
       <h2>Dodaj zadanie</h2>
+      {# POST przesyła nowe zadanie; pole CSRF chroni operację, a include używa
+         wspólnych pól formularza z _task_form_fields.html. #}
       <form class="task-form" method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         {% include "_task_form_fields.html" %}
@@ -18,6 +23,8 @@
     </section>
     <section class="card section-card mt-4">
       <h2>Zadania w tym dniu</h2>
+      {# Pętla pokazuje zadania wybranego dnia; wiersze POST mogą aktualizować
+         status lub usuwać zadanie. {% else %} pokazuje stan pusty. #}
       {% for task in tasks %}
       <div class="task-row">
         <form method="post" action="{{ url_for('task_status', task_id=task.id) }}">
@@ -34,6 +41,7 @@
   </div>
   <div class="col-lg-4">
     <section class="card section-card"><h2>Notatka dnia</h2>
+      {# Notatka jest przypisana do selected_date, niekoniecznie do dnia dzisiejszego. #}
       <form method="post" action="{{ url_for('notes_save') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="date" value="{{ selected_date.isoformat() }}">
         <textarea class="form-control mb-2" name="content" rows="10">{{ note.content if note else '' }}</textarea><button class="btn btn-outline-sage btn-sm">Zapisz</button>

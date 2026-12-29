@@ -1,3 +1,5 @@
+{# Szablon współdzielony przez obsługę błędów 400 i 404; kod HTTP jest
+   ustawiany w funkcji error handlera, a link wraca do endpointu today. #}
 {% extends "base.html" %}
 {% block title %}Nie znaleziono – LifeTrack{% endblock %}
 {% block content %}<div class="empty-state card p-5 text-center"><i class="bi bi-compass display-5 text-sage"></i><h1 class="h3 mt-3">Nie znaleziono strony</h1><a class="btn btn-sage mt-2" href="{{ url_for('today') }}">Wróć do Dzisiaj</a></div>{% endblock %}

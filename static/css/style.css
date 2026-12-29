@@ -1,17 +1,22 @@
-/* Główny arkusz stylów LifeTrack.
-   :root definiuje kolory używane przez klasę .btn-sage, paski postępu i karty.
-   Media query na końcu zmienia boczny pasek na dolną nawigację na małych ekranach.
-   Klasy Bootstrap uzupełniają te reguły bez dodawania osobnej biblioteki stylów. */
+/* Główny arkusz stylów LifeTrack. Komentarze CSS są pomijane przez przeglądarkę,
+   więc objaśniają źródło bez zmiany wyglądu. Klasy Bootstrap dostarczają siatkę
+   i podstawowe komponenty, a ten plik nadaje im charakterystyczny wygląd aplikacji. */
+/* Zmienne motywu są zdefiniowane na :root, aby kolory można było ponownie
+   wykorzystać i zmienić w jednym miejscu. */
 :root {
-  --cream: #f7f5ed;
-  --sage: #7a9274;
-  --sage-dark: #5d7058;
-  --ink: #2f3830;
-  --muted: #7b8278;
-  --border: #e8e6dc;
+  --cream: #f7f5ed; /* Tło całej strony. */
+  --sage: #7a9274; /* Główny kolor akcentu, np. przycisków i postępu. */
+  --sage-dark: #5d7058; /* Ciemniejszy odcień dla najechania/fokusu. */
+  --ink: #2f3830; /* Podstawowy kolor tekstu. */
+  --muted: #7b8278; /* Tekst drugorzędny i opisy pomocnicze. */
+  --border: #e8e6dc; /* Delikatne obramowania kart i nawigacji. */
 }
+/* box-sizing ułatwia przewidywanie wymiarów: padding i obramowanie mieszczą się
+   w zadanej szerokości elementu. */
 * { box-sizing: border-box; }
+/* Ustawienia bazowe strony i fontów dziedziczone przez większość elementów. */
 body { margin: 0; background: var(--cream); color: var(--ink); font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+/* Nawigacja jest przypięta do lewej krawędzi; z-index utrzymuje ją nad treścią. */
 .sidebar { position: fixed; inset: 0 auto 0 0; width: 220px; padding: 28px 18px; background: #fff; border-right: 1px solid var(--border); z-index: 20; }
 .brand { display: block; margin: 0 10px 38px; color: var(--ink); font-size: 1.25rem; font-weight: 750; text-decoration: none; }
 .brand i, .text-sage { color: var(--sage); }
@@ -19,7 +24,10 @@ body { margin: 0; background: var(--cream); color: var(--ink); font-family: Inte
 .sidebar nav a { display: flex; align-items: center; gap: 12px; padding: 11px 12px; border-radius: 10px; color: #667067; text-decoration: none; }
 .sidebar nav a:hover { background: #f1f3ed; color: var(--sage-dark); }
 .sidebar nav i { width: 20px; font-size: 1.05rem; }
+/* Główna treść zostawia miejsce na stały pasek nawigacji. */
 .main-content { margin-left: 220px; padding: 38px 44px 60px; min-height: 100vh; }
+/* Karty i nagłówki porządkują zawartość stron; zaokrąglenie i cień nie
+   wpływają na układ danych, tylko na ich wizualne grupowanie. */
 .card { border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 6px 20px rgba(63,75,61,.045); background: #fff; }
 .section-card { padding: 22px; }
 .section-card h2 { margin: 0 0 18px; font-size: 1.05rem; font-weight: 750; }
@@ -31,7 +39,9 @@ body { margin: 0; background: var(--cream); color: var(--ink); font-family: Inte
 .btn-sage:hover, .btn-sage:focus { background: var(--sage-dark); border-color: var(--sage-dark); color: #fff; }
 .btn-outline-sage { color: var(--sage-dark); border-color: #bdc9b8; }
 .btn-outline-sage:hover { background: var(--sage); border-color: var(--sage); color: #fff; }
+/* Klasy użytkowe pozwalają używać tego samego koloru na przyciskach i pasku postępu. */
 .bg-sage { background: var(--sage) !important; }
+/* Kafelki metryk wyróżniają liczniki; ikona i liczby są wyrównywane flexboxem. */
 .metric-card { min-height: 96px; display: flex; align-items: center; gap: 14px; padding: 18px; border: 1px solid var(--border); border-radius: 14px; background: #fff; }
 .metric-card i { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px; background: #edf1ea; color: var(--sage); font-size: 1.25rem; }
 .metric-card strong { display: block; font-size: 1.45rem; line-height: 1; }.metric-card span { color: var(--muted); font-size: .82rem; }
@@ -42,6 +52,8 @@ body { margin: 0; background: var(--cream); color: var(--ink); font-family: Inte
 .task-check, .habit-check, .icon-btn { border: 0; background: transparent; color: #9ba396; }
 .task-check { font-size: 1.35rem; }.task-check.done { color: var(--sage); }
 .habit-row { width: 100%; justify-content: space-between; }.habit-row div { display: grid; }.habit-row .habit-check { width: 34px; height: 34px; border: 1px solid var(--border); border-radius: 50%; }.habit-check.done { background: var(--sage); color: #fff; border-color: var(--sage); }
+/* Kropki priorytetu i przyciski akcji pozwalają odczytać stan zadania bez
+   zmiany jego danych tekstowych. */
 .priority-dot { width: 8px; height: 8px; border-radius: 50%; }.priority-4 { background:#b66d6d }.priority-3 { background:#b68f66 }.priority-2 { background:#7a9274 }.priority-1 { background:#91a2ad }
 .quick-form, .task-form { padding: 14px 0 16px; }
 .goal-mini { margin-bottom: 16px; }.progress { height: 7px; background: #edf0e9; }.progress-bar { background: var(--sage); }
@@ -52,6 +64,8 @@ body { margin: 0; background: var(--cream); color: var(--ink); font-family: Inte
 .suggestion-chip { display:flex; align-items:center; gap:8px; height:100%; padding:11px 13px; border:1px solid var(--border); border-radius:10px; color:var(--ink); background:#fff; text-decoration:none; font-size:.84rem; }
 .suggestion-chip:hover { border-color:#bdc9b8; background:#f1f3ed; color:var(--sage-dark); }
 .chart-card canvas { max-height:320px; }
+/* Widoki szczegółowe korzystają z tych klas, aby karty celu i nawyku miały
+   spójną wysokość w siatce Bootstrap. */
 .task-edit-card { max-width:820px; }
 .category-pill { display: inline-flex; align-items: center; gap: 6px; font-size: .75rem; color: #687163; }.category-pill i { color: var(--pill); }
 .goal-value { display:flex; justify-content:space-between; align-items:end; margin:10px 0 7px }.goal-value strong { font-size:1.35rem }.goal-value span { color:var(--muted); font-size:.82rem }
@@ -60,6 +74,8 @@ body { margin: 0; background: var(--cream); color: var(--ink); font-family: Inte
 .calendar-card { padding: 12px; }
 .calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); }.calendar-head div { padding: 10px; text-align: center; color: var(--muted); font-size:.78rem; }
 .calendar-day { min-height: 118px; padding: 8px; color: var(--ink); text-decoration:none; border: 1px solid #eff0e9; }.calendar-day:hover { background:#fafbf8 }.calendar-day strong { display:block; margin-bottom:5px }.calendar-day.muted { background:#fafafa }.calendar-task { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin:3px 0; padding:3px 5px; border-left:3px solid var(--task); background:#f5f6f1; border-radius:4px; font-size:.72rem }
+/* Przy wąskim oknie nawigacja przenosi się na dół, a marginesy treści i
+   komórki kalendarza maleją, by zachować czytelność na telefonach. */
 @media (max-width: 900px) {
   .sidebar { position: fixed; inset: auto 0 0 0; width: 100%; height: 64px; padding: 6px 8px; border-top: 1px solid var(--border); border-right:0; }
   .brand { display:none }.sidebar nav { height:100%; flex-direction:row; justify-content:space-around }.sidebar nav a { flex-direction:column; gap:1px; justify-content:center; padding:5px; font-size:.65rem }.sidebar nav i { width:auto }
