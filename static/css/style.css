@@ -1,3 +1,7 @@
+/* Główny arkusz stylów LifeTrack.
+   :root definiuje kolory używane przez klasę .btn-sage, paski postępu i karty.
+   Media query na końcu zmienia boczny pasek na dolną nawigację na małych ekranach.
+   Klasy Bootstrap uzupełniają te reguły bez dodawania osobnej biblioteki stylów. */
 :root {
   --cream: #f7f5ed;
   --sage: #7a9274;

@@ -1,3 +1,5 @@
+# Testy Flask/Test Client sprawdzają routing, SQLite i zachowanie formularzy.
+# Każdy test używa tymczasowej bazy, dlatego nie kasuje danych użytkownika.
 import json
 import re
 import sqlite3
@@ -318,6 +320,135 @@ def test_daily_note_is_saved_for_selected_day(client):
         (user_id, selected_day),
     ).fetchone()
     assert note["content"] == "Przygotować notatki na zajęcia"
+
+
+def test_goal_period_end_dates_and_progress_entry_crud(client):
+    csrf_token, user_id = start(client)
+    db = database.get_db()
+    response = client.post("/goals", data={
+        "csrf_token": csrf_token,
+        "name": "Przeżyć styczeń",
+        "target_value": "10",
+        "unit": "dni",
+        "start_date": "2026-01-31",
+        "period": "month",
+    })
+    assert response.status_code == 302
+    goal = db.execute(
+        "SELECT * FROM goals WHERE user_id = ?", (user_id,)
+    ).fetchone()
+    assert goal["start_date"] == "2026-01-31"
+    assert goal["end_date"] == "2026-02-28"
+
+    client.post(f"/goals/{goal['id']}/progress", data={
+        "csrf_token": csrf_token,
+        "entry_date": "2026-02-01",
+        "value": "4",
+        "description": "Pierwszy wpis",
+    })
+    entry = db.execute(
+        "SELECT * FROM goal_entries WHERE goal_id = ?", (goal["id"],)
+    ).fetchone()
+    assert entry["note"] == "Pierwszy wpis"
+    client.post(f"/goal_entries/{entry['id']}/edit", data={
+        "csrf_token": csrf_token,
+        "entry_date": "2026-02-02",
+        "value": "6",
+        "note": "Poprawiony wpis",
+    })
+    assert db.execute(
+        "SELECT current_value FROM goals WHERE id = ?", (goal["id"],)
+    ).fetchone()["current_value"] == 6
+    client.post(f"/goal_entries/{entry['id']}/delete", data={
+        "csrf_token": csrf_token,
+    })
+    assert db.execute(
+        "SELECT COUNT(*) FROM goal_entries WHERE goal_id = ?", (goal["id"],)
+    ).fetchone()[0] == 0
+    assert db.execute(
+        "SELECT current_value FROM goals WHERE id = ?", (goal["id"],)
+    ).fetchone()["current_value"] == 0
+
+
+def test_task_without_time_and_selected_planner_date(client):
+    csrf_token, user_id = start(client)
+    response = client.post("/planner", data={
+        "csrf_token": csrf_token,
+        "date": "2026-03-10",
+        "name": "Zadanie bez godziny",
+        "priority": "2",
+        "time": "",
+        "recurrence": "none",
+    })
+    assert response.status_code == 302
+    task = database.get_db().execute(
+        "SELECT * FROM tasks WHERE user_id = ?", (user_id,)
+    ).fetchone()
+    assert task["date"] == "2026-03-10"
+    assert task["time"] is None
+    page = client.get("/planner?date=2026-03-10").get_data(as_text=True)
+    assert "Bez określonej godziny" in page
+
+
+def test_category_specific_goal_entries(client):
+    csrf_token, user_id = start(client)
+    db = database.get_db()
+    reading_category = db.execute(
+        "SELECT id FROM categories WHERE user_id = ? AND name = 'Czytanie'",
+        (user_id,),
+    ).fetchone()["id"]
+    client.post("/goals", data={
+        "csrf_token": csrf_token,
+        "name": "Rok książek",
+        "category_id": str(reading_category),
+        "target_value": "12",
+        "unit": "książek",
+        "period": "year",
+    })
+    goal = db.execute(
+        "SELECT * FROM goals WHERE user_id = ?", (user_id,)
+    ).fetchone()
+    client.post(f"/goals/{goal['id']}/progress", data={
+        "csrf_token": csrf_token,
+        "value": "1",
+        "title": "Mały księże",
+        "genre": "Klasyka",
+        "author": "Antoine de Saint-Exupéry",
+    })
+    entry = db.execute(
+        "SELECT * FROM goal_entries WHERE goal_id = ?", (goal["id"],)
+    ).fetchone()
+    assert entry["title"] == "Mały księże"
+    assert entry["genre"] == "Klasyka"
+    assert entry["author"] == "Antoine de Saint-Exupéry"
+
+    finance_category = db.execute(
+        "SELECT id FROM categories WHERE user_id = ? AND name = 'Finanse'",
+        (user_id,),
+    ).fetchone()["id"]
+    client.post("/goals", data={
+        "csrf_token": csrf_token,
+        "name": "Fundusz bezpieczeństwa",
+        "category_id": str(finance_category),
+        "target_value": "1000",
+        "unit": "zł",
+        "period": "month",
+    })
+    finance_goal = db.execute(
+        "SELECT * FROM goals WHERE name = 'Fundusz bezpieczeństwa'",
+        ()
+    ).fetchone()
+    client.post(f"/goals/{finance_goal['id']}/progress", data={
+        "csrf_token": csrf_token,
+        "value": "250",
+        "savings_type": "IKE",
+        "description": "Wpłata miesięczna",
+    })
+    finance_entry = db.execute(
+        "SELECT * FROM goal_entries WHERE goal_id = ?", (finance_goal["id"],)
+    ).fetchone()
+    assert finance_entry["value"] == 250
+    assert finance_entry["savings_type"] == "IKE"
 
 
 def test_legacy_users_and_data_survive_sqlite_migration(tmp_path):

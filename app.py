@@ -1,6 +1,10 @@
+# Ten plik zawiera konfigurację Flask, routing oraz logikę biznesową aplikacji.
+# math pomaga sprawdzić poprawność liczb; os/secrets obsługują konfigurację i
+# bezpieczne cookie; datetime obsługuje daty; Flask przekazuje żądania i szablony.
 import math
 import os
 import secrets
+from calendar import monthrange
 from datetime import date, datetime, timedelta
 from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
 
@@ -108,14 +112,58 @@ def owned_category_id(db, value: str | None) -> int | None:
 
 
 def parse_date(value: str | None, fallback: date) -> date:
+    """Zamienia tekst yyyy-mm-dd na obiekt date.
+
+    Argument value pochodzi z formularza HTML. fallback jest datą używaną,
+    gdy pole jest puste lub zawiera błędną wartość. Dzięki temu żądanie POST
+    nie zatrzymuje aplikacji wyjątkiem ValueError.
+    """
     try:
         return date.fromisoformat(value) if value else fallback
     except ValueError:
         return fallback
 
 
+def add_calendar_months(start: date, months: int) -> date:
+    """Dodaje kalendarzowe miesiące z poprawnym ostatnim dniem miesiąca.
+
+    Nie używa stałej liczby dni: najpierw obliczamy docelowy rok i miesiąc,
+    następnie monthrange podaje liczbę dni docelowego miesiąca. day jest
+    ograniczany do tego maksimum (np. 31 stycznia + miesiąc = 28 lutego).
+    """
+    month_index = start.year * 12 + start.month - 1 + months
+    year, month_zero = divmod(month_index, 12)
+    month = month_zero + 1
+    day = min(start.day, monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def calculate_goal_end(start: date, period: str) -> date:
+    """Oblicza datę końcową celu dla okresu z listy formularza.
+
+    Tydzień to dokładnie 7 dni, kwartał to 3 miesiące, rok to 12 miesięcy.
+    Miesiąc i większe okresy korzystają z add_calendar_months, aby nie pomijać
+    końca krótkiego miesiąca.
+    """
+    if period == "week":
+        return start + timedelta(days=7)
+    if period == "month":
+        return add_calendar_months(start, 1)
+    if period == "quarter":
+        return add_calendar_months(start, 3)
+    if period == "year":
+        return add_calendar_months(start, 12)
+    raise ValueError("Nieprawidłowy okres celu")
+
+
 def tasks_for_range(db, user_id: int, start: date, end: date) -> list[dict]:
-    """Zwraca zwykłe zadania i wystąpienia serii z osobnym statusem."""
+    """Zwraca zwykłe zadania i wystąpienia serii z osobnym statusem.
+
+    Argument db jest połączeniem SQLite; user_id ogranicza dane do profilu
+    sesji, start i end tworzą zakres dat. Funkcja najpierw pobiera rekordy
+    kandydackie, następnie pętlą while generuje daty cykliczne. Zwraca listę
+    słowników, w których status jest nadpisywany osobnym rekordem wystąpienia.
+    """
     rows = db.execute(
         """SELECT t.*, c.name category_name, c.color category_color
            FROM tasks t LEFT JOIN categories c ON c.id = t.category_id
@@ -170,6 +218,12 @@ def tasks_for_range(db, user_id: int, start: date, end: date) -> list[dict]:
 
 
 def save_task(db, form, task_date: date, task_id: int | None = None) -> bool:
+    """Waliduje i zapisuje zadanie jako INSERT albo UPDATE.
+
+    form jest obiektem request.form z metodą get i getlist. task_date pochodzi
+    z wybranego dnia planera, a task_id wskazuje edytowany rekord. Funkcja
+    zwraca True po poprawnym commicie i False po błędzie walidacji.
+    """
     name = form.get("name", "").strip()
     if not name:
         flash("Wpisz nazwę zadania.", "danger")
@@ -275,7 +329,7 @@ def today():
     return render_template(
         "today.html", tasks=tasks, habits=habits, goals=goals, note=note,
         upcoming=upcoming, done_count=done_count, remaining_count=remaining_count,
-        completion=completion, categories=categories,
+        completion=completion, categories=categories, selected_date=today_date,
     )
 
 
@@ -389,8 +443,14 @@ def task_delete(task_id: int):
 
 @app.route("/quick/task", methods=["POST"])
 def quick_task():
+    """Dodaje zadanie z formularza szybkiego na stronie Dzisiaj.
+
+    Pole time nie jest uzupełniane bieżącą godziną — pusta wartość trafia do
+    SQLite jako NULL i zadanie zostaje oznaczone tekstem bez godziny.
+    """
     db = get_db()
-    if save_task(db, request.form, date.today()):
+    task_date = parse_date(request.form.get("date"), date.today())
+    if save_task(db, request.form, task_date):
         flash("Zadanie dodane.", "success")
     return redirect(url_for("today"))
 
@@ -411,6 +471,13 @@ def notes_save():
 
 @app.route("/goals", methods=["GET", "POST"])
 def goals():
+    """Wyświetla cele i nawyki oraz tworzy jeden z tych rekordów metodą POST.
+
+    Routing GET pobiera dane i przekazuje je do szablonu Jinja2. POST czyta
+    formularz, waliduje pola i zapisuje rekord parametryzowanym zapytaniem SQL.
+    Formularz główny nie oferuje już wyboru rodzaju — stary parametr kind jest
+    zachowany dla zgodności danych i ewentualnych testów.
+    """
     db = get_db()
     if request.method == "POST":
         kind = request.form.get("kind", "goal")
@@ -442,21 +509,24 @@ def goals():
                 flash("Wartość docelowa musi być większa od zera.", "danger")
             else:
                 start = parse_date(request.form.get("start_date"), date.today())
-                period_text = request.form.get("period_days", "").strip()
-                period = parse_optional_integer(period_text)
-                if period_text and not period:
-                    flash("Okres podaj jako liczbę większą od zera.", "danger")
-                    return redirect(url_for("goals"))
-                end_date = parse_date(request.form.get("end_date"), start)
-                if request.form.get("end_date"):
-                    if end_date < start:
-                        flash("Termin celu nie może poprzedzać daty rozpoczęcia.", "danger")
+                period = request.form.get("period", "").strip()
+                if period:
+                    try:
+                        end_value = calculate_goal_end(start, period).isoformat()
+                    except ValueError:
+                        flash("Wybierz poprawny okres celu.", "danger")
                         return redirect(url_for("goals"))
-                    end_value = end_date.isoformat()
-                elif period:
-                    end_value = (start + timedelta(days=period)).isoformat()
                 else:
-                    end_value = None
+                    # Starsza wersja formularza używała period_days. Pozostawiamy
+                    # tę kompatybilność, aby zachować działające dane i testy.
+                    period_text = request.form.get("period_days", "").strip()
+                    period_days = parse_optional_integer(period_text)
+                    if period_text and period_days is not None and period_days > 0:
+                        end_value = (start + timedelta(days=period_days)).isoformat()
+                    else:
+                        end_value = parse_date(
+                            request.form.get("end_date"), start
+                        ).isoformat()
                 db.execute(
                     """INSERT INTO goals
                        (user_id, category_id, name, start_date, end_date, unit,
@@ -475,6 +545,16 @@ def goals():
            WHERE g.user_id = ? ORDER BY g.archived, g.end_date""",
         (session["user_id"],),
     ).fetchall()
+    # Historia jest pobierana osobno dla każdego celu i przechowywana w słowniku.
+    # Klucz słownika to id celu, dlatego szablon Jinja2 może łatwo wyświetlić
+    # tylko wpisy należące do właściwego celu.
+    goal_entries = {}
+    for goal in goal_items:
+        goal_entries[goal["id"]] = db.execute(
+            """SELECT * FROM goal_entries
+               WHERE goal_id = ? ORDER BY entry_date DESC, id DESC""",
+            (goal["id"],),
+        ).fetchall()
     habits = db.execute(
         """SELECT h.*, c.name category_name, hl.value log_value
            FROM habits h LEFT JOIN categories c ON c.id = h.category_id
@@ -502,10 +582,14 @@ def goals():
         "target_value": request.args.get("target", ""),
         "unit": request.args.get("unit", ""),
         "category_id": suggested_category["id"] if suggested_category else None,
+        "start_date": date.today().isoformat(),
+        "period": "month",
+        "end_date": calculate_goal_end(date.today(), "month").isoformat(),
     }
     return render_template(
         "goals.html", goals=goal_items, habits=habits,
         habit_history=habit_history, categories=categories, defaults=defaults,
+        goal_entries=goal_entries,
     )
 
 
@@ -530,22 +614,119 @@ def parse_optional_integer(value: str | None) -> int | None:
 
 @app.route("/goals/<int:goal_id>/progress", methods=["POST"])
 def goal_progress(goal_id: int):
+    """Dodaje jeden wpis realizacji celu i przelicza sumę postępu.
+
+    Wartość musi być liczbą dodatnią. Data domyślna to dzisiaj, ale formularz
+    może przesłać inną datę. Kategorie Czytanie i Finanse mogą uzupełniać
+    dodatkowe pola zapisane w tej samej tabeli goal_entries.
+    """
     db = get_db()
-    owned(db, "goals", goal_id)
+    goal = owned(db, "goals", goal_id)
     value = parse_optional_number(request.form.get("value"))
     if value is None or value <= 0:
         flash("Postęp musi być większy od zera.", "danger")
         return redirect(url_for("goals"))
+    entry_date = parse_date(request.form.get("entry_date"), date.today()).isoformat()
+    category = db.execute(
+        "SELECT c.name FROM categories c JOIN goals g ON g.category_id = c.id "
+        "WHERE g.id = ?",
+        (goal_id,),
+    ).fetchone()
+    category_name = category["name"] if category else ""
+    title = genre = author = savings_type = ""
+    if category_name == "Czytanie":
+        unit = (goal["unit"] or "").lower()
+        title = request.form.get("title", "").strip()
+        genre = request.form.get("genre", "").strip()
+        author = request.form.get("author", "").strip()
+        if "książ" in unit and not request.form.get("value"):
+            value = 1
+    elif category_name == "Finanse":
+        allowed_savings = {"gotówka", "konto oszczędnościowe", "IKE", "IKZE", "akcje", "inne"}
+        savings_type = request.form.get("savings_type", "").strip()
+        if savings_type not in allowed_savings:
+            flash("Wybierz poprawny rodzaj oszczędności.", "danger")
+            return redirect(url_for("goals"))
     db.execute(
-        "INSERT INTO goal_entries (goal_id, value, note, entry_date) VALUES (?, ?, ?, ?)",
-        (goal_id, value, request.form.get("note", "").strip(), date.today().isoformat()),
+        """INSERT INTO goal_entries
+           (goal_id, value, note, entry_date, title, genre, author, savings_type)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (goal_id, value,
+         request.form.get("note", request.form.get("description", "")).strip(),
+         entry_date, title, genre, author, savings_type),
     )
-    db.execute(
-        "UPDATE goals SET current_value = current_value + ? WHERE id = ?",
-        (value, goal_id),
-    )
+    # Funkcja agregująca SUM sumuje wszystkie wpisy z historii. Dzięki temu
+    # edycja i usunięcie wpisu później nie spowoduje naliczania błędnej sumy.
+    total = db.execute(
+        "SELECT COALESCE(SUM(value), 0) FROM goal_entries WHERE goal_id = ?",
+        (goal_id,),
+    ).fetchone()[0]
+    db.execute("UPDATE goals SET current_value = ? WHERE id = ?", (total, goal_id))
     db.commit()
     flash("Postęp zapisany.", "success")
+    return redirect(url_for("goals"))
+
+
+@app.route("/goal_entries/<int:entry_id>/edit", methods=["POST"])
+def goal_entry_edit(entry_id: int):
+    """Edytuje wpis realizacji i ponownie oblicza bieżący postęp celu."""
+    db = get_db()
+    entry = db.execute(
+        """SELECT ge.* FROM goal_entries ge JOIN goals g ON g.id = ge.goal_id
+           WHERE ge.id = ? AND g.user_id = ?""",
+        (entry_id, session["user_id"]),
+    ).fetchone()
+    if entry is None:
+        abort(404)
+    value = parse_optional_number(request.form.get("value"))
+    if value is None or value <= 0:
+        flash("Postęp musi być większy od zera.", "danger")
+        return redirect(url_for("goals"))
+    entry_date = parse_date(request.form.get("entry_date"), date.today()).isoformat()
+    db.execute(
+        """UPDATE goal_entries SET value = ?, note = ?, entry_date = ?,
+           title = ?, genre = ?, author = ?, savings_type = ? WHERE id = ?""",
+        (value, request.form.get("note", "").strip(), entry_date,
+         request.form.get("title", "").strip(),
+         request.form.get("genre", "").strip(),
+         request.form.get("author", "").strip(),
+         request.form.get("savings_type", "").strip(), entry_id),
+    )
+    total = db.execute(
+        "SELECT COALESCE(SUM(value), 0) FROM goal_entries WHERE goal_id = ?",
+        (entry["goal_id"],),
+    ).fetchone()[0]
+    db.execute(
+        "UPDATE goals SET current_value = ? WHERE id = ?",
+        (total, entry["goal_id"]),
+    )
+    db.commit()
+    flash("Wpis realizacji zaktualizowany.", "success")
+    return redirect(url_for("goals"))
+
+
+@app.route("/goal_entries/<int:entry_id>/delete", methods=["POST"])
+def goal_entry_delete(entry_id: int):
+    """Usuwa błędnie dodany wpis i aktualizuje sumę realizacji celu."""
+    db = get_db()
+    entry = db.execute(
+        """SELECT ge.* FROM goal_entries ge JOIN goals g ON g.id = ge.goal_id
+           WHERE ge.id = ? AND g.user_id = ?""",
+        (entry_id, session["user_id"]),
+    ).fetchone()
+    if entry is None:
+        abort(404)
+    db.execute("DELETE FROM goal_entries WHERE id = ?", (entry_id,))
+    total = db.execute(
+        "SELECT COALESCE(SUM(value), 0) FROM goal_entries WHERE goal_id = ?",
+        (entry["goal_id"],),
+    ).fetchone()[0]
+    db.execute(
+        "UPDATE goals SET current_value = ? WHERE id = ?",
+        (total, entry["goal_id"]),
+    )
+    db.commit()
+    flash("Wpis realizacji usunięty.", "success")
     return redirect(url_for("goals"))
 
 

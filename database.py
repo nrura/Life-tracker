@@ -1,12 +1,22 @@
+# Ten plik odpowiada za warstwę danych aplikacji LifeTrack.
+# sqlite3 jest wbudowaną biblioteką Pythona — pozwala tworzyć i wykonywać
+# zapytania SQLite bez instalowania zewnętrznego serwera bazodanowego.
 import sqlite3
 from pathlib import Path
 
 
+# Ścieżka do pliku bazy jest względna do lokalizacji tego pliku, więc aplikacja
+# działa tak samo niezależnie od bieżącego katalogu uruchomienia.
 DATABASE = Path(__file__).resolve().parent / "lifetrack.db"
 
 
 def get_db() -> sqlite3.Connection:
-    """Zwraca połączenie z SQLite z nazwami kolumn dostępnymi jako słowniki."""
+    """Tworzy połączenie SQLite i włącza pełną obsługę kluczy obcych.
+
+    Argumentów nie przyjmuje — wybiera stałą ścieżkę DATABASE.
+    Zwraca obiekt sqlite3.Connection, w którym row_factory pozwala odczytywać
+    kolumny po nazwie (np. wiersz["name"]). Po użyciu połączenie należy zamknąć.
+    """
     connection = sqlite3.connect(DATABASE)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
@@ -14,7 +24,13 @@ def get_db() -> sqlite3.Connection:
 
 
 def init_db() -> None:
-    """Tworzy tabele i indeksy przy pierwszym uruchomieniu aplikacji."""
+    """Tworzy lub uzupełnia strukturę tabel przy każdym uruchomieniu.
+
+    Instrukcja CREATE TABLE IF NOT EXISTS jest operacją definiującą schemat:
+    nie usuwa istniejących danych, tylko tworzy brakujące obiekty. Migracje
+    sprawdzają nazwy kolumn i dodają nowe pola, aby zachować dane poprzednich
+    wersji aplikacji.
+    """
     with get_db() as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS users (
@@ -88,6 +104,10 @@ def init_db() -> None:
             value REAL NOT NULL,
             note TEXT NOT NULL DEFAULT '',
             entry_date TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            genre TEXT NOT NULL DEFAULT '',
+            author TEXT NOT NULL DEFAULT '',
+            savings_type TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (goal_id) REFERENCES goals(id) ON DELETE CASCADE
         );
@@ -174,3 +194,15 @@ def init_db() -> None:
                 raise
             finally:
                 db.execute("PRAGMA foreign_keys = ON")
+
+        # Migracja dodaje pola specyficzne dla kategorii do istniejącej historii
+        # realizacji. PRAGMA table_info zwraca kolumny starego schematu; ALTER TABLE
+        # dopisuje brakujące kolumny bez kasowania dotychczasowych wpisów.
+        goal_entry_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(goal_entries)").fetchall()
+        }
+        for column_name in ("title", "genre", "author", "savings_type"):
+            if column_name not in goal_entry_columns:
+                db.execute(
+                    f"ALTER TABLE goal_entries ADD COLUMN {column_name} TEXT NOT NULL DEFAULT ''"
+                )

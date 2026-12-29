@@ -1,3 +1,4 @@
+{# Widok planera wyświetla zadania wybranego dnia i udostępnia wspólny formularz. #}
 {% extends "base.html" %}
 {% block title %}Plan dnia – LifeTrack{% endblock %}
 {% block content %}
@@ -10,22 +11,9 @@
     <section class="card section-card">
       <h2>Dodaj zadanie</h2>
       <form class="task-form" method="post">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="date" value="{{ selected_date.isoformat() }}">
-        <div class="row g-3">
-          <div class="col-md-8"><input class="form-control" name="name" placeholder="Nazwa zadania" required></div>
-          <div class="col-md-4"><select class="form-select" name="priority"><option value="1">Niski priorytet</option><option value="2" selected>Średni priorytet</option><option value="3">Wysoki priorytet</option></select></div>
-          <div class="col-md-6"><select class="form-select" name="category_id"><option value="">Bez kategorii</option>{% for category in categories %}<option value="{{ category.id }}">{{ category.name }}</option>{% endfor %}</select></div>
-          <div class="col-md-3"><input type="time" class="form-control" name="time" aria-label="Godzina"></div>
-          <div class="col-md-3"><input type="date" class="form-control" name="due_date" aria-label="Termin"></div>
-          <div class="col-md-5"><select class="form-select" name="recurrence"><option value="none">Jednorazowe</option><option value="daily">Codziennie</option><option value="weekly">Wybrane dni tygodnia</option></select></div>
-          <div class="col-md-7 d-flex flex-wrap align-items-center gap-2">
-            {% for value, day in [('1','Pon'),('2','Wt'),('3','Śr'),('4','Czw'),('5','Pt'),('6','Sob'),('7','Nie')] %}
-            <label class="form-check form-check-inline mb-0"><input class="form-check-input" type="checkbox" name="recurrence_days" value="{{ value }}"><span class="form-check-label">{{ day }}</span></label>
-            {% endfor %}
-          </div>
-          <div class="col-12"><textarea class="form-control" name="description" rows="2" placeholder="Opis (opcjonalnie)"></textarea></div>
-          <div class="col-12 text-end"><button class="btn btn-sage">Dodaj zadanie</button></div>
-        </div>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        {% include "_task_form_fields.html" %}
+        <div class="text-end mt-3"><button class="btn btn-sage">Dodaj zadanie</button></div>
       </form>
     </section>
     <section class="card section-card mt-4">
@@ -37,7 +25,7 @@
           <input type="hidden" name="status" value="{{ 'zaplanowane' if task.status == 'wykonane' else 'wykonane' }}">
           <button class="task-check {{ 'done' if task.status == 'wykonane' }}" aria-label="Zmień status"><i class="bi {{ 'bi-check-lg' if task.status == 'wykonane' else 'bi-circle' }}"></i></button>
         </form>
-        <div class="task-main"><strong>{{ task.name }}</strong><small>{{ task.time or 'Cały dzień' }} · {{ task.category_name or 'Bez kategorii' }} · Priorytet {{ task.priority }}</small></div>
+        <div class="task-main"><strong>{{ task.name }}</strong><small>{{ task.time or 'Bez określonej godziny' }} · {{ task.category_name or 'Bez kategorii' }} · Priorytet {{ task.priority }}</small></div>
         <a class="icon-btn" href="{{ url_for('task_edit', task_id=task.id) }}" aria-label="Edytuj zadanie"><i class="bi bi-pencil"></i></a>
         <form method="post" action="{{ url_for('task_delete', task_id=task.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="icon-btn" aria-label="Usuń zadanie"><i class="bi bi-trash"></i></button></form>
       </div>

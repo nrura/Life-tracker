@@ -1,3 +1,4 @@
+{# Widok bieżącego dnia: zadania, statystyki, nawyki i notatka dzienna. #}
 {% extends "base.html" %}
 {% block title %}Dzisiaj – LifeTrack{% endblock %}
 {% block content %}
@@ -16,14 +17,9 @@
       <div class="card-header-flex"><h2>Plan dnia</h2><button class="btn btn-sm btn-sage" data-bs-toggle="collapse" data-bs-target="#quickTask"><i class="bi bi-plus"></i> Dodaj zadanie</button></div>
       <form id="quickTask" class="collapse quick-form" method="post" action="{{ url_for('quick_task') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <div class="row g-2">
-          <div class="col-12"><input class="form-control" name="name" placeholder="Co chcesz dziś zrobić?" required></div>
-          <div class="col-md-5"><select class="form-select" name="category_id"><option value="">Kategoria</option>{% for category in categories %}<option value="{{ category.id }}">{{ category.name }}</option>{% endfor %}</select></div>
-          <div class="col-md-3"><select class="form-select" name="priority"><option value="1">Niski</option><option value="2" selected>Średni</option><option value="3">Wysoki</option></select></div>
-          <div class="col-md-4"><input type="time" class="form-control" name="time" aria-label="Godzina"></div>
-          <div class="col-md-8"><input type="date" class="form-control" name="due_date" aria-label="Termin"></div>
-          <div class="col-md-4"><button class="btn btn-sage w-100">Zapisz</button></div>
-        </div>
+        {% set task = none %}
+        {% include "_task_form_fields.html" %}
+        <div class="text-end mt-3"><button class="btn btn-sage">Zapisz</button></div>
       </form>
       {% for task in tasks %}
       <div class="task-row">
@@ -33,7 +29,7 @@
           <input type="hidden" name="status" value="{{ 'zaplanowane' if task.status == 'wykonane' else 'wykonane' }}">
           <button class="task-check {{ 'done' if task.status == 'wykonane' }}" aria-label="Zmień status"><i class="bi {{ 'bi-check-lg' if task.status == 'wykonane' else 'bi-circle' }}"></i></button>
         </form>
-        <div class="task-main"><strong class="{{ 'text-decoration-line-through' if task.status == 'wykonane' }}">{{ task.name }}</strong><small>{{ task.time or 'Cały dzień' }} · {{ task.category_name or 'Bez kategorii' }}</small></div>
+        <div class="task-main"><strong class="{{ 'text-decoration-line-through' if task.status == 'wykonane' }}">{{ task.name }}</strong><small>{{ task.time or 'Bez określonej godziny' }} · {{ task.category_name or 'Bez kategorii' }}</small></div>
         <span class="priority-dot priority-{{ task.priority }}" title="Priorytet {{ task.priority }}"></span>
         <a class="icon-btn" href="{{ url_for('task_edit', task_id=task.id) }}" aria-label="Edytuj zadanie"><i class="bi bi-pencil"></i></a>
         <form method="post" action="{{ url_for('task_delete', task_id=task.id) }}" onsubmit="return confirm('Usunąć zadanie?')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="icon-btn" aria-label="Usuń zadanie"><i class="bi bi-trash"></i></button></form>
