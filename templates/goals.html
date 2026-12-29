@@ -1,35 +1,81 @@
 {% extends "base.html" %}
-{% block title %}Cele – LifeTrack{% endblock %}
+{% block title %}Cele i nawyki – LifeTrack{% endblock %}
 {% block content %}
-<header class="page-header"><div><span class="eyebrow">Tracker celów</span><h1>Moje cele</h1></div><button class="btn btn-sage" data-bs-toggle="collapse" data-bs-target="#goalForm"><i class="bi bi-plus"></i> Nowy cel</button></header>
-<section id="goalForm" class="collapse card section-card mb-4">
+<header class="page-header"><div><span class="eyebrow">Małe kroki, duże zmiany</span><h1>Cele i nawyki</h1></div></header>
+
+<section class="card section-card mb-4">
+  <h2>Pomysły na cel</h2>
+  <div class="row g-2">
+    {% for name, target, unit, category in [
+      ('Przeczytać książki', 12, 'książek', 'Czytanie'),
+      ('Zrobić treningi', 3, 'treningów', 'Aktywność fizyczna'),
+      ('Poświęcić czas na naukę', 5, 'godzin', 'Nauka'),
+      ('Wypić wodę', 8, 'szklanek', 'Nawodnienie'),
+      ('Odłożyć oszczędności', 1000, 'zł', 'Finanse')
+    ] %}
+    <div class="col-sm-6 col-xl"><a class="suggestion-chip" href="{{ url_for('goals', kind='goal', name=name, target=target, unit=unit, category=category) }}"><i class="bi bi-plus-circle"></i>{{ name }}</a></div>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="card section-card mb-4">
+  <h2>Dodaj cel lub nawyk</h2>
   <form method="post" class="row g-3">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div class="col-md-6"><input class="form-control" name="name" placeholder="Nazwa celu" required></div>
-    <div class="col-md-6"><select class="form-select" name="category_id"><option value="">Kategoria</option>{% for c in categories %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></div>
-    <div class="col-md-3"><select class="form-select" name="goal_type"><option>ilościowy</option><option>wartościowy</option><option>czasowy</option><option>częstotliwościowy</option><option>jednorazowy</option><option>etapowy</option><option>pomiarowy</option></select></div>
-    <div class="col-md-3"><input class="form-control" name="unit" placeholder="Jednostka, np. książki" value="szt."></div>
-    <div class="col-md-3"><input type="number" step="0.01" class="form-control" name="initial_value" value="0"></div>
-    <div class="col-md-3"><input type="number" step="0.01" class="form-control" name="target_value" placeholder="Wartość docelowa" required></div>
-    <div class="col-md-6"><input type="date" class="form-control" name="start_date" value="{{ today.isoformat() }}"></div>
-    <div class="col-md-6"><input type="date" class="form-control" name="end_date"></div>
-    <div class="col-12"><textarea class="form-control" name="description" rows="2" placeholder="Opis celu"></textarea></div>
-    <div class="col-12 text-end"><button class="btn btn-sage">Utwórz cel</button></div>
+    <div class="col-md-3"><label class="form-label">Rodzaj</label><select class="form-select" name="kind"><option value="goal" {{ 'selected' if defaults.kind == 'goal' }}>Cel</option><option value="habit" {{ 'selected' if defaults.kind == 'habit' }}>Nawyk</option></select></div>
+    <div class="col-md-5"><label class="form-label">Nazwa</label><input class="form-control" name="name" value="{{ defaults.name }}" placeholder="Np. Czytać codziennie" required></div>
+    <div class="col-md-4"><label class="form-label">Kategoria</label><select class="form-select" name="category_id"><option value="">Bez kategorii</option>{% for category in categories %}<option value="{{ category.id }}" {{ 'selected' if defaults.category_id == category.id }}>{{ category.name }}</option>{% endfor %}</select></div>
+    <div class="col-md-3"><label class="form-label">Wartość docelowa</label><input class="form-control" type="number" min="0" step="any" name="target_value" value="{{ defaults.target_value }}" placeholder="Np. 12"></div>
+    <div class="col-md-3"><label class="form-label">Jednostka</label><input class="form-control" name="unit" value="{{ defaults.unit }}" placeholder="Np. książek"></div>
+    <div class="col-md-3"><label class="form-label">Okres (dni)</label><input class="form-control" type="number" min="1" name="period_days" placeholder="Opcjonalnie"></div>
+    <div class="col-md-3"><label class="form-label">Data zakończenia</label><input class="form-control" type="date" name="end_date"></div>
+    <div class="col-12 text-end"><button class="btn btn-sage">Dodaj</button></div>
+  </form>
+  <hr>
+  <form action="{{ url_for('categories') }}" method="post" class="row g-2 align-items-end">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="col-md-8"><label class="form-label">Dodaj własną kategorię</label><input class="form-control" name="name" maxlength="80" placeholder="Nazwa kategorii" required></div>
+    <div class="col-md-4"><button class="btn btn-outline-sage w-100">Dodaj kategorię</button></div>
   </form>
 </section>
-<div class="row g-3">
-{% for goal in goals %}
-{% set progress = ((goal.current_value / goal.target_value * 100) if goal.target_value else 0)|round|int %}
-<div class="col-md-6 col-xl-4"><article class="card goal-card">
-  <div class="category-pill" style="--pill: {{ goal.category_color or '#7A9B76' }}"><i class="bi bi-bullseye"></i> {{ goal.category_name or 'Cel osobisty' }}</div>
-  <h2>{{ goal.name }}</h2><p>{{ goal.description }}</p>
-  <div class="goal-value"><strong>{{ progress }}%</strong><span>{{ goal.current_value }} / {{ goal.target_value }} {{ goal.unit }}</span></div>
-  <div class="progress mb-3"><div class="progress-bar" style="width: {{ [progress, 100]|min }}%"></div></div>
-  <form class="input-group input-group-sm mb-2" method="post" action="{{ url_for('goal_progress', goal_id=goal.id) }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="number" step="0.01" class="form-control" name="value" placeholder="Postęp" required><input class="form-control" name="note" placeholder="Notatka"><button class="btn btn-outline-sage">Zapisz</button>
-  </form>
-  {% if not goal.archived %}<form method="post" action="{{ url_for('goal_archive', goal_id=goal.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn btn-link btn-sm text-muted">Archiwizuj</button></form>{% else %}<span class="badge text-bg-light">Zarchiwizowany</span>{% endif %}
-</article></div>
-{% else %}<div class="col-12"><p class="empty-state card p-4">Nie masz jeszcze celów.</p></div>{% endfor %}
+
+<div class="row g-4">
+  <div class="col-xl-7">
+    <section class="card section-card h-100">
+      <h2>Moje cele</h2>
+      <div class="row g-3">
+        {% for goal in goals %}
+        {% set progress = ((goal.current_value / goal.target_value * 100) if goal.target_value else 0)|round|int %}
+        <div class="col-md-6"><article class="goal-card card">
+          <span class="category-pill"><i class="bi bi-bullseye"></i>{{ goal.category_name or 'Bez kategorii' }}</span>
+          <h3>{{ goal.name }}</h3>
+          <div class="goal-value"><strong>{{ progress }}%</strong><span>{{ goal.current_value }} / {{ goal.target_value }} {{ goal.unit }}</span></div>
+          <div class="progress mb-3"><div class="progress-bar" style="width: {{ [progress, 100]|min }}%"></div></div>
+          {% if goal.end_date %}<small class="text-muted d-block mb-2">Termin: {{ goal.end_date }}</small>{% endif %}
+          <form class="input-group input-group-sm" method="post" action="{{ url_for('goal_progress', goal_id=goal.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input class="form-control" type="number" min="0.01" step="any" name="value" placeholder="Dodaj postęp" required><button class="btn btn-outline-sage">Zapisz</button>
+          </form>
+        </article></div>
+        {% else %}<p class="empty-state">Dodaj cel lub wybierz jedną z propozycji.</p>{% endfor %}
+      </div>
+    </section>
+  </div>
+  <div class="col-xl-5">
+    <section class="card section-card">
+      <h2>Nawyki</h2>
+      {% for habit in habits %}
+      <form method="post" action="{{ url_for('habit_log', habit_id=habit.id) }}" class="habit-row">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="value" value="{{ '0' if habit.log_value is not none else '1' }}">
+        <div><strong>{{ habit.name }}</strong><small>{{ habit.category_name or habit.habit_type }}</small></div>
+        <button class="habit-check {{ 'done' if habit.log_value is not none }}" title="Odhacz nawyk"><i class="bi {{ 'bi-check-lg' if habit.log_value is not none else 'bi-plus' }}"></i></button>
+      </form>
+      {% else %}<p class="empty-state">Dodaj nawyk formularzem powyżej.</p>{% endfor %}
+    </section>
+    <section class="card section-card mt-4">
+      <h2>Ostatnie realizacje nawyków</h2>
+      {% for item in habit_history %}<div class="compact-row"><span>{{ item.name }}</span><small>{{ item.date }}</small></div>
+      {% else %}<p class="empty-state">Historia pojawi się po odhaczeniu nawyku.</p>{% endfor %}
+    </section>
+  </div>
 </div>
 {% endblock %}

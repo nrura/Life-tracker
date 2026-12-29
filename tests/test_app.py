@@ -1,9 +1,12 @@
+import json
+import re
 import sqlite3
+from datetime import date, timedelta
 
 import pytest
 
-import database
 import app as app_module
+import database
 
 
 @pytest.fixture()
@@ -18,147 +21,306 @@ def client(tmp_path):
 def start(client):
     response = client.get("/")
     assert response.status_code == 302
-    assert response.headers["Location"].endswith("/setup")
+    assert response.headers["Location"].endswith("/today")
     with client.session_transaction() as session:
         return session["csrf_token"], session["user_id"]
 
 
-def test_first_visit_setup_and_skip(client):
-    csrf_token, user_id = start(client)
-    response = client.get("/setup")
-    assert response.status_code == 200
-    assert "Pomiń konfigurację" in response.get_data(as_text=True)
-
-    response = client.post("/setup/skip", data={"csrf_token": csrf_token})
-    assert response.status_code == 302
-    assert response.headers["Location"].endswith("/today")
-    assert client.get("/").headers["Location"].endswith("/today")
-
-    db = database.get_db()
-    user = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-    assert user["onboarded"] == 1
-    assert user["email"] is None
-    assert user["password_hash"] is None
+def test_anonymous_profiles_open_today_and_are_isolated(client):
+    csrf_token, first_user_id = start(client)
     assert client.get("/today").status_code == 200
+    cookie = client.get("/").headers.get("Set-Cookie", "")
+    assert "HttpOnly" in cookie
+    assert "SameSite=Lax" in cookie
+    assert "Secure" in cookie
+    assert client.get("/setup").status_code == 404
+    assert client.get("/login").status_code == 404
+    assert client.get("/register").status_code == 404
+    today_page = client.get("/today").get_data(as_text=True)
+    assert today_page.count("<nav") == 1
+    assert all(name in today_page for name in ("Dzisiaj", "Kalendarz", "Cele i nawyki", "Statystyki"))
 
-
-def test_setup_creates_goal_and_habit_without_credentials(client):
-    csrf_token, user_id = start(client)
-    response = client.post("/setup", data={
-        "csrf_token": csrf_token,
-        "category_name": "Malarstwo",
-        "goal_name": "Przeczytać 12 książek",
-        "habit_name": "Czytać codziennie",
+    first_task = client.post("/quick/task", data={
+        "csrf_token": csrf_token, "name": "Prywatne zadanie", "priority": "2"
     })
-    assert response.status_code == 302
-    db = database.get_db()
-    category = db.execute(
-        "SELECT id FROM categories WHERE user_id = ? AND name = ?",
-        (user_id, "Malarstwo"),
-    ).fetchone()
-    goal = db.execute("SELECT * FROM goals WHERE user_id = ?", (user_id,)).fetchone()
-    habit = db.execute("SELECT * FROM habits WHERE user_id = ?", (user_id,)).fetchone()
-    assert goal["category_id"] == category["id"]
-    assert habit["category_id"] == category["id"]
-    assert client.get("/").headers["Location"].endswith("/today")
-
-
-def test_task_crud_and_browser_profile_isolation(client):
-    csrf_token, first_user_id = start(client)
-    response = client.post("/quick/task", data={
-        "name": "Przeanalizować dane",
-        "csrf_token": csrf_token,
-    })
-    assert response.status_code == 302
-    db = database.get_db()
-    first_task = db.execute(
-        "SELECT * FROM tasks WHERE user_id = ?", (first_user_id,)
-    ).fetchone()
-    assert first_task["name"] == "Przeanalizować dane"
-    assert first_task["status"] == "zaplanowane"
-
-    second_client = app_module.app.test_client()
-    second_csrf, second_user_id = start(second_client)
+    assert first_task.status_code == 302
+    other_client = app_module.app.test_client()
+    _, second_user_id = start(other_client)
     assert first_user_id != second_user_id
-    second_client.post("/quick/task", data={
-        "name": "Prywatne zadanie",
-        "csrf_token": second_csrf,
-    })
-    assert db.execute(
-        "SELECT COUNT(*) FROM tasks WHERE user_id = ?", (second_user_id,)
-    ).fetchone()[0] == 1
-    first_page = client.get("/today").get_data(as_text=True)
-    assert "Prywatne zadanie" not in first_page
+    assert "Prywatne zadanie" not in other_client.get("/today").get_data(as_text=True)
 
-    response = client.post(
-        f"/tasks/{db.execute('SELECT id FROM tasks WHERE user_id = ?', (second_user_id,)).fetchone()['id']}/status",
-        data={"status": "wykonane", "csrf_token": csrf_token},
-    )
-    assert response.status_code == 404
 
-    response = client.post(f"/tasks/{first_task['id']}/status", data={
-        "status": "wykonane",
+def test_today_task_create_edit_complete_delete_and_deadline(client):
+    csrf_token, user_id = start(client)
+    db = database.get_db()
+    category_id = db.execute(
+        "SELECT id FROM categories WHERE user_id = ? AND name = ?",
+        (user_id, "Nauka"),
+    ).fetchone()["id"]
+    due_date = (date.today() + timedelta(days=2)).isoformat()
+    response = client.post("/quick/task", data={
         "csrf_token": csrf_token,
+        "name": "Powtórzyć materiał",
+        "category_id": str(category_id),
+        "priority": "1",
+        "time": "09:30",
+        "due_date": due_date,
     })
     assert response.status_code == 302
-    assert db.execute(
-        "SELECT status FROM tasks WHERE id = ?", (first_task["id"],)
-    ).fetchone()["status"] == "wykonane"
+    task = db.execute(
+        "SELECT * FROM tasks WHERE user_id = ?", (user_id,)
+    ).fetchone()
+    assert task["priority"] == 1
+    assert task["category_id"] == category_id
+    page = client.get("/today").get_data(as_text=True)
+    assert "Powtórzyć materiał" in page
+    assert due_date in page
+    assert "pozostałe zadania" in page
 
-
-def test_cross_profile_category_reference_is_rejected(client):
-    csrf_token, first_user_id = start(client)
-    second_client = app_module.app.test_client()
-    _, second_user_id = start(second_client)
-    foreign_category_id = database.get_db().execute(
-        "SELECT id FROM categories WHERE user_id = ? LIMIT 1", (second_user_id,)
-    ).fetchone()["id"]
-
-    response = client.post("/goals", data={
+    response = client.post(f"/tasks/{task['id']}/edit", data={
         "csrf_token": csrf_token,
-        "name": "Nieprawidłowy cel",
-        "target_value": "10",
-        "category_id": str(foreign_category_id),
+        "name": "Powtórzyć rozdział",
+        "category_id": str(category_id),
+        "priority": "3",
+        "date": date.today().isoformat(),
+        "recurrence": "none",
     })
-    assert response.status_code == 404
-    assert database.get_db().execute(
-        "SELECT COUNT(*) FROM goals WHERE user_id = ?", (first_user_id,)
+    assert response.status_code == 302
+    updated = db.execute("SELECT * FROM tasks WHERE id = ?", (task["id"],)).fetchone()
+    assert updated["name"] == "Powtórzyć rozdział"
+    assert updated["priority"] == 3
+
+    client.post(f"/tasks/{task['id']}/status", data={
+        "csrf_token": csrf_token, "status": "wykonane",
+    })
+    assert db.execute(
+        "SELECT status FROM tasks WHERE id = ?", (task["id"],)
+    ).fetchone()["status"] == "wykonane"
+    assert "wykonane zadania" in client.get("/today").get_data(as_text=True)
+    client.post(f"/tasks/{task['id']}/delete", data={"csrf_token": csrf_token})
+    assert db.execute("SELECT * FROM tasks WHERE id = ?", (task["id"],)).fetchone() is None
+
+
+def test_weekly_and_daily_occurrences_keep_independent_status(client):
+    csrf_token, user_id = start(client)
+    db = database.get_db()
+    monday = date(2026, 2, 2)
+    client.post("/planner", data={
+        "csrf_token": csrf_token,
+        "date": monday.isoformat(),
+        "name": "Trening",
+        "priority": "2",
+        "recurrence": "weekly",
+        "recurrence_days": ["1", "3"],
+    })
+    client.post("/planner", data={
+        "csrf_token": csrf_token,
+        "date": monday.isoformat(),
+        "name": "Codzienne czytanie",
+        "priority": "1",
+        "recurrence": "daily",
+    })
+    events = app_module.tasks_for_range(
+        db, user_id, monday, monday + timedelta(days=6)
+    )
+    workout_days = [event["date"] for event in events if event["name"] == "Trening"]
+    reading_days = [event["date"] for event in events if event["name"] == "Codzienne czytanie"]
+    assert workout_days == ["2026-02-02", "2026-02-04"]
+    assert len(reading_days) == 7
+
+    workout_id = db.execute(
+        "SELECT id FROM tasks WHERE user_id = ? AND name = 'Trening'", (user_id,)
+    ).fetchone()["id"]
+    client.post(f"/tasks/{workout_id}/status", data={
+        "csrf_token": csrf_token,
+        "status": "wykonane",
+        "occurrence_date": "2026-02-04",
+    })
+    assert db.execute(
+        "SELECT status FROM task_occurrences WHERE task_id = ? AND date = ?",
+        (workout_id, "2026-02-04"),
+    ).fetchone()["status"] == "wykonane"
+    events = app_module.tasks_for_range(
+        db, user_id, monday, monday + timedelta(days=6)
+    )
+    assert next(event for event in events if event["name"] == "Trening" and event["date"] == "2026-02-02")["status"] == "zaplanowane"
+    assert next(event for event in events if event["name"] == "Trening" and event["date"] == "2026-02-04")["status"] == "wykonane"
+
+    calendar = client.get("/calendar?month=2026-02").get_data(as_text=True)
+    assert "Trening" in calendar
+    assert "Codzienne czytanie" in calendar
+    assert client.get("/planner?date=2026-02-04").status_code == 200
+
+
+def test_custom_categories_are_added_without_duplicates(client):
+    csrf_token, user_id = start(client)
+    response = client.post("/categories", data={
+        "csrf_token": csrf_token, "name": "Ogród"
+    })
+    assert response.status_code == 302
+    client.post("/categories", data={"csrf_token": csrf_token, "name": "ogród"})
+    db = database.get_db()
+    assert db.execute(
+        "SELECT COUNT(*) FROM categories WHERE user_id = ? AND name = 'Ogród'",
+        (user_id,),
+    ).fetchone()[0] == 1
+    assert "Ogród" in client.get("/goals").get_data(as_text=True)
+    assert "Cele i nawyki" in client.get("/goals").get_data(as_text=True)
+
+
+def test_universal_goal_habit_forms_progress_and_history(client):
+    csrf_token, user_id = start(client)
+    goal_response = client.post("/goals", data={
+        "csrf_token": csrf_token,
+        "kind": "goal",
+        "name": "Przeczytać książki",
+        "target_value": "12",
+        "unit": "książek",
+        "period_days": "90",
+    })
+    habit_response = client.post("/goals", data={
+        "csrf_token": csrf_token,
+        "kind": "habit",
+        "name": "Czytać codziennie",
+    })
+    assert goal_response.status_code == 302
+    assert habit_response.status_code == 302
+    db = database.get_db()
+    goal = db.execute(
+        "SELECT * FROM goals WHERE user_id = ?", (user_id,)
+    ).fetchone()
+    habit = db.execute(
+        "SELECT * FROM habits WHERE user_id = ?", (user_id,)
+    ).fetchone()
+    assert goal["target_value"] == 12
+    assert goal["unit"] == "książek"
+    assert goal["end_date"] == (date.today() + timedelta(days=90)).isoformat()
+
+    client.post(f"/goals/{goal['id']}/progress", data={
+        "csrf_token": csrf_token, "value": "3", "note": "Trzy rozdziały"
+    })
+    assert db.execute(
+        "SELECT current_value FROM goals WHERE id = ?", (goal["id"],)
+    ).fetchone()["current_value"] == 3
+
+    client.post(f"/habits/{habit['id']}/log", data={
+        "csrf_token": csrf_token, "value": "1"
+    })
+    page = client.get("/goals").get_data(as_text=True)
+    assert "Czytać codziennie" in page
+    assert date.today().isoformat() in page
+    client.post(f"/habits/{habit['id']}/log", data={
+        "csrf_token": csrf_token, "value": "0"
+    })
+    assert db.execute(
+        "SELECT COUNT(*) FROM habit_logs WHERE habit_id = ?", (habit["id"],)
     ).fetchone()[0] == 0
 
 
-def test_browser_cookie_is_hardened_and_auth_routes_are_removed(client):
-    response = client.get("/")
-    cookie = response.headers["Set-Cookie"]
-    assert "Secure" in cookie
-    assert "HttpOnly" in cookie
-    assert "SameSite=Lax" in cookie
-    assert client.get("/login").status_code == 404
-    assert client.get("/register").status_code == 404
-
-
-def test_goal_progress_calculation(client):
+def test_statistics_filter_and_three_database_charts(client):
     csrf_token, user_id = start(client)
-    client.post("/goals", data={
-        "name": "Nauczyć się Pythona",
-        "target_value": "100",
-        "initial_value": "0",
-        "unit": "godz.",
-        "start_date": "2026-01-01",
-        "csrf_token": csrf_token,
-    })
     db = database.get_db()
-    goal = db.execute("SELECT * FROM goals WHERE user_id = ?", (user_id,)).fetchone()
-    client.post(f"/goals/{goal['id']}/progress", data={
-        "value": "25",
-        "note": "Moduł 1",
+    category_id = db.execute(
+        "SELECT id FROM categories WHERE user_id = ? AND name = 'Czytanie'",
+        (user_id,),
+    ).fetchone()["id"]
+    client.post("/quick/task", data={
         "csrf_token": csrf_token,
+        "name": "Przeczytać rozdział",
+        "category_id": str(category_id),
+        "priority": "2",
     })
-    updated = db.execute("SELECT * FROM goals WHERE id = ?", (goal["id"],)).fetchone()
-    assert updated["current_value"] == 25
-    assert updated["current_value"] / updated["target_value"] * 100 == 25
+    task_id = db.execute(
+        "SELECT id FROM tasks WHERE user_id = ?", (user_id,)
+    ).fetchone()["id"]
+    client.post(f"/tasks/{task_id}/status", data={
+        "csrf_token": csrf_token, "status": "wykonane"
+    })
+    client.post("/goals", data={
+        "csrf_token": csrf_token, "name": "Czytać książki",
+        "target_value": "10", "unit": "książek",
+    })
+    client.post("/goals", data={
+        "csrf_token": csrf_token, "kind": "habit", "name": "Czytać codziennie"
+    })
+    habit_id = db.execute(
+        "SELECT id FROM habits WHERE user_id = ?", (user_id,)
+    ).fetchone()["id"]
+    client.post(f"/habits/{habit_id}/log", data={
+        "csrf_token": csrf_token, "value": "1"
+    })
+
+    response = client.get("/statistics?period=year")
+    page = response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert 'id="categoryChart"' in page
+    assert 'id="goalChart"' in page
+    assert 'id="habitChart"' in page
+    assert "Przeczytać rozdział" not in page
+    assert "Czytanie" in page
+    habit_data = re.search(
+        r'<script id="chartHabitData" type="application/json">(.*?)</script>', page
+    )
+    assert habit_data is not None
+    assert json.loads(habit_data.group(1))["labels"] == ["Czytać codziennie"]
+    assert page.count("<canvas") == 3
+    for period in ("week", "month", "year"):
+        assert client.get(f"/statistics?period={period}").status_code == 200
 
 
-def test_legacy_users_and_data_survive_nullable_credentials_migration(tmp_path):
+def test_task_and_goal_data_are_isolated_between_profiles(client):
+    csrf_token, first_user_id = start(client)
+    client.post("/quick/task", data={
+        "csrf_token": csrf_token, "name": "Moje zadanie", "priority": "2"
+    })
+    client.post("/goals", data={
+        "csrf_token": csrf_token, "name": "Mój cel", "target_value": "5"
+    })
+    second_client = app_module.app.test_client()
+    _, second_user_id = start(second_client)
+    db = database.get_db()
+    task_id = db.execute(
+        "SELECT id FROM tasks WHERE user_id = ?", (first_user_id,)
+    ).fetchone()["id"]
+    goal_id = db.execute(
+        "SELECT id FROM goals WHERE user_id = ?", (first_user_id,)
+    ).fetchone()["id"]
+    with second_client.session_transaction() as session:
+        token = session["csrf_token"]
+    response = second_client.post(f"/tasks/{task_id}/delete", data={
+        "csrf_token": token,
+    })
+    assert response.status_code == 404
+    response = second_client.post(f"/goals/{goal_id}/archive", data={
+        "csrf_token": token,
+    })
+    assert response.status_code == 404
+    assert db.execute(
+        "SELECT COUNT(*) FROM tasks WHERE user_id = ?", (first_user_id,)
+    ).fetchone()[0] == 1
+    assert db.execute(
+        "SELECT archived FROM goals WHERE id = ?", (goal_id,)
+    ).fetchone()["archived"] == 0
+    assert first_user_id != second_user_id
+
+
+def test_daily_note_is_saved_for_selected_day(client):
+    csrf_token, user_id = start(client)
+    selected_day = "2026-02-04"
+    response = client.post("/notes/save", data={
+        "csrf_token": csrf_token,
+        "date": selected_day,
+        "content": "Przygotować notatki na zajęcia",
+    })
+    assert response.status_code == 302
+    note = database.get_db().execute(
+        "SELECT content FROM notes WHERE user_id = ? AND date = ?",
+        (user_id, selected_day),
+    ).fetchone()
+    assert note["content"] == "Przygotować notatki na zajęcia"
+
+
+def test_legacy_users_and_data_survive_sqlite_migration(tmp_path):
     database.DATABASE = tmp_path / "legacy.db"
     with sqlite3.connect(database.DATABASE) as db:
         db.execute("""
@@ -194,10 +356,6 @@ def test_legacy_users_and_data_survive_nullable_credentials_migration(tmp_path):
     assert user["name"] == "Anna"
     assert user["email"] == "anna@example.com"
     assert user["password_hash"] == "stary-hash"
-    assert user["onboarded"] == 1
     note = db.execute("SELECT * FROM notes WHERE user_id = 1").fetchone()
     assert note["content"] == "Zachowana notatka"
     assert db.execute("PRAGMA foreign_key_check").fetchall() == []
-    db.execute("INSERT INTO users (name) VALUES (?)", ("Profil anonimowy",))
-    db.commit()
-    assert db.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 2

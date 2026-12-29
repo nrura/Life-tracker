@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Edytuj zadanie – LifeTrack{% endblock %}
+{% block content %}
+<header class="page-header"><div><span class="eyebrow">Zadanie</span><h1>Edytuj zadanie</h1></div></header>
+<section class="card section-card task-edit-card">
+  <form method="post" class="row g-3">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="col-md-8"><label class="form-label">Nazwa</label><input class="form-control" name="name" value="{{ task.name }}" required></div>
+    <div class="col-md-4"><label class="form-label">Priorytet</label><select class="form-select" name="priority">
+      <option value="1" {{ 'selected' if task.priority == 1 }}>Niski</option>
+      <option value="2" {{ 'selected' if task.priority == 2 }}>Średni</option>
+      <option value="3" {{ 'selected' if task.priority >= 3 }}>Wysoki</option>
+    </select></div>
+    <div class="col-md-6"><label class="form-label">Data</label><input class="form-control" type="date" name="date" value="{{ task.date }}" required></div>
+    <div class="col-md-6"><label class="form-label">Kategoria</label><select class="form-select" name="category_id"><option value="">Bez kategorii</option>{% for category in categories %}<option value="{{ category.id }}" {{ 'selected' if task.category_id == category.id }}>{{ category.name }}</option>{% endfor %}</select></div>
+    <div class="col-md-4"><label class="form-label">Godzina</label><input class="form-control" type="time" name="time" value="{{ task.time or '' }}"></div>
+    <div class="col-md-4"><label class="form-label">Termin</label><input class="form-control" type="date" name="due_date" value="{{ task.due_date or '' }}"></div>
+    <div class="col-md-4"><label class="form-label">Powtarzanie</label><select class="form-select" name="recurrence">
+      <option value="none" {{ 'selected' if task.recurrence == 'none' }}>Jednorazowe</option>
+      <option value="daily" {{ 'selected' if task.recurrence == 'daily' }}>Codziennie</option>
+      <option value="weekly" {{ 'selected' if task.recurrence == 'weekly' }}>Wybrane dni tygodnia</option>
+    </select></div>
+    <div class="col-12"><label class="form-label">Dni powtarzania</label><div class="d-flex flex-wrap gap-2">
+      {% set selected_days = (task.recurrence_days or '').split(',') %}
+      {% for value, day in [('1','Poniedziałek'),('2','Wtorek'),('3','Środa'),('4','Czwartek'),('5','Piątek'),('6','Sobota'),('7','Niedziela')] %}
+      <label class="form-check"><input class="form-check-input" type="checkbox" name="recurrence_days" value="{{ value }}" {{ 'checked' if value in selected_days }}><span class="form-check-label">{{ day }}</span></label>
+      {% endfor %}
+    </div></div>
+    <div class="col-12"><label class="form-label">Opis</label><textarea class="form-control" name="description" rows="3">{{ task.description }}</textarea></div>
+    <div class="col-12 d-flex justify-content-between"><a class="btn btn-outline-sage" href="{{ url_for('planner', date=task.date) }}">Wróć</a><button class="btn btn-sage">Zapisz zmiany</button></div>
+  </form>
+</section>
+{% endblock %}

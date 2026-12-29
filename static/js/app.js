@@ -1,21 +1,48 @@
-// Wykres kategorii korzysta z danych rzeczywistych przekazanych przez Jinja.
-const chartDataElement = document.getElementById("chartCategoryData");
-const chartElement = document.getElementById("categoryChart");
-if (chartDataElement && chartElement) {
-  const data = JSON.parse(chartDataElement.textContent);
-  new Chart(chartElement, {
-    type: "bar",
+function drawChart(canvasId, dataId, datasets, chartType = "bar") {
+  const canvas = document.getElementById(canvasId);
+  const dataElement = document.getElementById(dataId);
+  if (!canvas || !dataElement || !window.Chart) return;
+
+  const data = JSON.parse(dataElement.textContent);
+  if (!data.labels.length) {
+    canvas.parentElement.insertAdjacentHTML(
+      "beforeend",
+      '<p class="empty-state">Brak danych w wybranym okresie.</p>'
+    );
+    canvas.remove();
+    return;
+  }
+
+  new Chart(canvas, {
+    type: chartType,
     data: {
       labels: data.labels,
-      datasets: [
-        { label: "Wszystkie", data: data.total, backgroundColor: "#dfe5da" },
-        { label: "Wykonane", data: data.done, backgroundColor: "#7a9274" }
-      ]
+      datasets: datasets.map(dataset => ({
+        label: dataset.label,
+        data: data[dataset.key],
+        backgroundColor: dataset.color,
+        borderRadius: 5
+      }))
     },
     options: {
       responsive: true,
+      maintainAspectRatio: true,
       plugins: { legend: { position: "bottom" } },
-      scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+      scales: chartType === "bar"
+        ? { y: { beginAtZero: true, ticks: { precision: 0 } } }
+        : {}
     }
   });
 }
+
+drawChart("categoryChart", "chartCategoryData", [
+  { key: "total", label: "Wszystkie", color: "#dfe5da" },
+  { key: "done", label: "Wykonane", color: "#7a9274" }
+]);
+drawChart("goalChart", "chartGoalData", [
+  { key: "target", label: "Cel", color: "#dfe5da" },
+  { key: "current", label: "Postęp", color: "#7a9274" }
+]);
+drawChart("habitChart", "chartHabitData", [
+  { key: "logs", label: "Wykonania", color: "#7a9274" }
+]);

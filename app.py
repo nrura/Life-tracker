@@ -1,10 +1,8 @@
+import math
 import os
-import csv
-import io
 import secrets
 from datetime import date, datetime, timedelta
-from flask import (Flask, redirect, render_template, request, session,
-                   url_for, flash, abort, Response)
+from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
 
 from database import get_db, init_db
 
@@ -14,11 +12,9 @@ app.config["SECRET_KEY"] = os.environ.get("LIFETRACK_SECRET_KEY")
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = os.environ.get("LIFETRACK_COOKIE_SECURE", "1") != "0"
-app.config["DATABASE"] = "lifetrack.db"
 init_db()
 if not app.config["SECRET_KEY"]:
     db = get_db()
-    # Losowy klucz zapisany w SQLite utrzymuje sesje także po restarcie aplikacji.
     try:
         db.execute(
             "INSERT OR IGNORE INTO app_secrets (name, value) VALUES (?, ?)",
@@ -52,17 +48,16 @@ DEFAULT_CATEGORIES = [
 def initialize_browser_profile() -> None:
     db = get_db()
     user = None
-    # Profil jest wybierany wyłącznie przez podpisaną sesję przeglądarki.
+    # Profil wynika z podpisanej sesji, nigdy z identyfikatora przesłanego formularzem.
     if "user_id" in session:
         user = db.execute(
             "SELECT id, name FROM users WHERE id = ?", (session["user_id"],)
         ).fetchone()
     if user is None:
         session.clear()
-        cursor = db.execute(
+        user_id = db.execute(
             "INSERT INTO users (name) VALUES (?)", ("Anonimowy użytkownik",)
-        )
-        user_id = cursor.lastrowid
+        ).lastrowid
         seed_categories(db, user_id)
         db.execute("INSERT INTO settings (user_id) VALUES (?)", (user_id,))
         db.commit()
@@ -70,23 +65,17 @@ def initialize_browser_profile() -> None:
         session["user_name"] = "Anonimowy użytkownik"
     else:
         session["user_name"] = user["name"]
-    if "csrf_token" not in session:
-        session["csrf_token"] = secrets.token_hex(32)
-    if request.method == "POST":
-        if request.form.get("csrf_token") != session["csrf_token"]:
-            abort(400)
+    session.setdefault("csrf_token", secrets.token_hex(32))
+    if request.method == "POST" and request.form.get("csrf_token") != session["csrf_token"]:
+        abort(400)
 
 
 @app.context_processor
 def template_helpers():
-    return {
-        "csrf_token": session.get("csrf_token"),
-        "today": date.today(),
-    }
+    return {"csrf_token": session.get("csrf_token"), "today": date.today()}
 
 
 def seed_categories(db, user_id: int) -> None:
-    """Dodaje domyślne kategorie dla nowego użytkownika."""
     for name, color, icon in DEFAULT_CATEGORIES:
         db.execute(
             "INSERT INTO categories (user_id, name, color, icon) VALUES (?, ?, ?, ?)",
@@ -95,86 +84,156 @@ def seed_categories(db, user_id: int) -> None:
 
 
 def owned(db, table: str, item_id: int):
-    # Lista białych tabel chroni dynamiczne zapytania przed operacjami na niepowołanych tabelach.
-    allowed = {"tasks", "goals", "habits", "categories", "notes", "reminders"}
+    allowed = {"tasks", "goals", "habits", "categories"}
     if table not in allowed:
         raise ValueError("Nieprawidłowa tabela")
     row = db.execute(
         f"SELECT * FROM {table} WHERE id = ? AND user_id = ?",
         (item_id, session["user_id"]),
     ).fetchone()
-    if not row:
+    if row is None:
         abort(404)
     return row
 
 
-def owned_reference(db, table: str, value: str | None) -> int | None:
+def owned_category_id(db, value: str | None) -> int | None:
     if not value:
         return None
     try:
-        item_id = int(value)
+        category_id = int(value)
     except ValueError:
         abort(400)
-    owned(db, table, item_id)
-    return item_id
+    owned(db, "categories", category_id)
+    return category_id
+
+
+def parse_date(value: str | None, fallback: date) -> date:
+    try:
+        return date.fromisoformat(value) if value else fallback
+    except ValueError:
+        return fallback
+
+
+def tasks_for_range(db, user_id: int, start: date, end: date) -> list[dict]:
+    """Zwraca zwykłe zadania i wystąpienia serii z osobnym statusem."""
+    rows = db.execute(
+        """SELECT t.*, c.name category_name, c.color category_color
+           FROM tasks t LEFT JOIN categories c ON c.id = t.category_id
+           WHERE t.user_id = ? AND (
+               t.date BETWEEN ? AND ? OR
+               (t.recurrence IN ('daily', 'weekly') AND t.date <= ?)
+           )
+           ORDER BY t.priority DESC, t.time""",
+        (user_id, start.isoformat(), end.isoformat(), end.isoformat()),
+    ).fetchall()
+    task_ids = [row["id"] for row in rows]
+    occurrence_statuses = {}
+    if task_ids:
+        placeholders = ",".join("?" for _ in task_ids)
+        occurrence_rows = db.execute(
+            f"""SELECT task_id, date, status FROM task_occurrences
+                WHERE task_id IN ({placeholders}) AND date BETWEEN ? AND ?""",
+            (*task_ids, start.isoformat(), end.isoformat()),
+        ).fetchall()
+        occurrence_statuses = {
+            (row["task_id"], row["date"]): row["status"] for row in occurrence_rows
+        }
+
+    # Nadpisanie statusu wystąpienia nie zmienia pozostałych dni serii.
+    result = []
+    for row in rows:
+        first_day = date.fromisoformat(row["date"])
+        if row["recurrence"] not in {"daily", "weekly"}:
+            days = [first_day] if start <= first_day <= end else []
+        else:
+            weekdays = {
+                int(value) for value in (row["recurrence_days"] or "").split(",")
+                if value.isdigit() and 1 <= int(value) <= 7
+            }
+            if row["recurrence"] == "weekly" and not weekdays:
+                weekdays = {first_day.isoweekday()}
+            current = max(first_day, start)
+            days = []
+            while current <= end:
+                if row["recurrence"] == "daily" or current.isoweekday() in weekdays:
+                    days.append(current)
+                current += timedelta(days=1)
+        for occurrence_day in days:
+            item = dict(row)
+            item["date"] = occurrence_day.isoformat()
+            item["status"] = occurrence_statuses.get(
+                (row["id"], item["date"]),
+                row["status"] if occurrence_day == first_day else "zaplanowane",
+            )
+            result.append(item)
+    return sorted(result, key=lambda item: (item["date"], -item["priority"], item["time"] or ""))
+
+
+def save_task(db, form, task_date: date, task_id: int | None = None) -> bool:
+    name = form.get("name", "").strip()
+    if not name:
+        flash("Wpisz nazwę zadania.", "danger")
+        return False
+    try:
+        priority = int(form.get("priority", 2))
+    except ValueError:
+        priority = 2
+    if priority not in {1, 2, 3}:
+        flash("Wybierz niski, średni lub wysoki priorytet.", "danger")
+        return False
+    recurrence = form.get("recurrence", "none")
+    if recurrence not in {"none", "daily", "weekly"}:
+        recurrence = "none"
+    weekdays = sorted({
+        int(day) for day in form.getlist("recurrence_days")
+        if day.isdigit() and 1 <= int(day) <= 7
+    })
+    recurrence_days = ",".join(map(str, weekdays)) if recurrence == "weekly" else None
+    due_value = form.get("due_date", "").strip()
+    try:
+        due_date = date.fromisoformat(due_value).isoformat() if due_value else None
+    except ValueError:
+        flash("Podaj poprawną datę terminu.", "danger")
+        return False
+    time_value = form.get("time", "").strip()
+    if time_value:
+        try:
+            datetime.strptime(time_value, "%H:%M")
+        except ValueError:
+            flash("Podaj poprawną godzinę zadania.", "danger")
+            return False
+    values = (
+        owned_category_id(db, form.get("category_id")),
+        name,
+        form.get("description", "").strip(),
+        task_date.isoformat(),
+        time_value or None,
+        due_date,
+        priority,
+        recurrence,
+        recurrence_days,
+    )
+    if task_id is None:
+        db.execute(
+            """INSERT INTO tasks
+               (user_id, category_id, name, description, date, time, due_date,
+                priority, recurrence, recurrence_days)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (session["user_id"], *values),
+        )
+    else:
+        db.execute(
+            """UPDATE tasks SET category_id = ?, name = ?, description = ?, date = ?,
+               time = ?, due_date = ?, priority = ?, recurrence = ?, recurrence_days = ?
+               WHERE id = ? AND user_id = ?""",
+            (*values, task_id, session["user_id"]),
+        )
+    db.commit()
+    return True
 
 
 @app.route("/")
 def index():
-    user = get_db().execute(
-        "SELECT onboarded FROM users WHERE id = ?", (session["user_id"],)
-    ).fetchone()
-    if user and not user["onboarded"]:
-        return redirect(url_for("setup"))
-    return redirect(url_for("today"))
-
-
-@app.route("/setup", methods=["GET", "POST"])
-def setup():
-    db = get_db()
-    categories = db.execute(
-        "SELECT * FROM categories WHERE user_id = ? ORDER BY name",
-        (session["user_id"],),
-    ).fetchall()
-    if request.method == "POST":
-        goal_name = request.form.get("goal_name", "").strip()
-        habit_name = request.form.get("habit_name", "").strip()
-        category_name = request.form.get("category_name", "").strip()
-        if category_name:
-            cursor = db.execute(
-                "INSERT INTO categories (user_id, name) VALUES (?, ?)",
-                (session["user_id"], category_name),
-            )
-            category_id = cursor.lastrowid
-        else:
-            category_id = owned_reference(
-                db, "categories", request.form.get("category_id")
-            )
-        if goal_name:
-            db.execute(
-                """INSERT INTO goals (user_id, category_id, name, start_date,
-                   end_date, unit, target_value, current_value)
-                   VALUES (?, ?, ?, ?, ?, 'szt.', 1, 0)""",
-                (session["user_id"], category_id, goal_name, date.today().isoformat(),
-                 (date.today() + timedelta(days=30)).isoformat()),
-            )
-        if habit_name:
-            db.execute(
-                "INSERT INTO habits (user_id, category_id, name) VALUES (?, ?, ?)",
-                (session["user_id"], category_id, habit_name),
-            )
-        db.execute("UPDATE users SET onboarded = 1 WHERE id = ?", (session["user_id"],))
-        db.commit()
-        flash("Konfiguracja zakończona.", "success")
-        return redirect(url_for("today"))
-    return render_template("setup.html", categories=categories)
-
-
-@app.route("/setup/skip", methods=["POST"])
-def setup_skip():
-    db = get_db()
-    db.execute("UPDATE users SET onboarded = 1 WHERE id = ?", (session["user_id"],))
-    db.commit()
     return redirect(url_for("today"))
 
 
@@ -182,249 +241,316 @@ def setup_skip():
 def today():
     db = get_db()
     user_id = session["user_id"]
-    today_iso = date.today().isoformat()
-    tasks = db.execute(
-        """SELECT t.*, c.name category_name, c.color category_color
-           FROM tasks t LEFT JOIN categories c ON c.id = t.category_id
-           WHERE t.user_id = ? AND t.date = ? ORDER BY t.priority DESC, t.time
-           """,
-        (user_id, today_iso),
-    ).fetchall()
-    overdue = db.execute(
-        """SELECT t.*, c.name category_name, c.color category_color
-           FROM tasks t LEFT JOIN categories c ON c.id = t.category_id
-           WHERE t.user_id = ? AND t.status != 'wykonane'
-           AND t.date < ? ORDER BY t.priority DESC, t.date LIMIT 5""",
-        (user_id, today_iso),
-    ).fetchall()
+    today_date = date.today()
+    tasks = tasks_for_range(db, user_id, today_date, today_date)
     habits = db.execute(
-        """SELECT h.*, hl.value as log_value
-           FROM habits h LEFT JOIN habit_logs hl
-           ON hl.habit_id = h.id AND hl.date = ?
-           WHERE h.user_id = ? AND h.active = 1""",
-        (today_iso, user_id),
+        """SELECT h.*, c.name category_name,
+                  hl.value log_value
+           FROM habits h LEFT JOIN categories c ON c.id = h.category_id
+           LEFT JOIN habit_logs hl ON hl.habit_id = h.id AND hl.date = ?
+           WHERE h.user_id = ? AND h.active = 1 ORDER BY h.name""",
+        (today_date.isoformat(), user_id),
     ).fetchall()
     goals = db.execute(
-        "SELECT * FROM goals WHERE user_id = ? AND archived = 0 AND status != 'archiwizowany'"
-        " ORDER BY end_date LIMIT 3",
+        """SELECT * FROM goals WHERE user_id = ? AND archived = 0
+           ORDER BY end_date LIMIT 3""",
         (user_id,),
     ).fetchall()
     note = db.execute(
-        "SELECT * FROM notes WHERE user_id = ? AND date = ?", (user_id, today_iso)
+        "SELECT * FROM notes WHERE user_id = ? AND date = ?",
+        (user_id, today_date.isoformat()),
     ).fetchone()
-    done_count = sum(t["status"] == "wykonane" for t in tasks)
+    upcoming = db.execute(
+        """SELECT name, due_date FROM tasks
+           WHERE user_id = ? AND due_date BETWEEN ? AND ?
+           AND status != 'wykonane' ORDER BY due_date LIMIT 5""",
+        (user_id, today_date.isoformat(), (today_date + timedelta(days=7)).isoformat()),
+    ).fetchall()
+    done_count = sum(task["status"] == "wykonane" for task in tasks)
+    remaining_count = len(tasks) - done_count
     completion = round(done_count / len(tasks) * 100) if tasks else 0
+    categories = db.execute(
+        "SELECT * FROM categories WHERE user_id = ? ORDER BY name", (user_id,)
+    ).fetchall()
     return render_template(
-        "today.html", tasks=tasks, overdue=overdue, habits=habits, goals=goals,
-        note=note, done_count=done_count, completion=completion,
+        "today.html", tasks=tasks, habits=habits, goals=goals, note=note,
+        upcoming=upcoming, done_count=done_count, remaining_count=remaining_count,
+        completion=completion, categories=categories,
     )
 
 
 @app.route("/calendar")
 def calendar():
-    month = request.args.get("month", date.today().strftime("%Y-%m"))
+    month_value = request.args.get("month", date.today().strftime("%Y-%m"))
     try:
-        first = datetime.strptime(month + "-01", "%Y-%m-%d").date()
+        first = datetime.strptime(month_value, "%Y-%m").date().replace(day=1)
     except ValueError:
         first = date.today().replace(day=1)
-    db = get_db()
-    tasks = db.execute(
-        """SELECT t.*, c.name category_name, c.color category_color
-           FROM tasks t LEFT JOIN categories c ON c.id = t.category_id
-           WHERE t.user_id = ? AND t.date >= ? AND t.date <= ?""",
-        (session["user_id"], first.isoformat(),
-         (first.replace(year=first.year + (first.month == 12),
-                        month=1 if first.month == 12 else first.month + 1) - timedelta(days=1)).isoformat()),
-    ).fetchall()
-    prev_month = (first - timedelta(days=1)).replace(day=1)
     next_month = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
-    days_in_month = (next_month - first).days
+    last = next_month - timedelta(days=1)
+    tasks = tasks_for_range(db=get_db(), user_id=session["user_id"], start=first, end=last)
     return render_template(
         "calendar.html", month=first, tasks=tasks,
-        prev_month=prev_month, next_month=next_month,
-        days_in_month=days_in_month,
+        prev_month=(first - timedelta(days=1)).replace(day=1),
+        next_month=next_month, days_in_month=last.day,
     )
 
 
 @app.route("/planner", methods=["GET", "POST"])
 def planner():
     db = get_db()
-    selected = request.args.get("date", date.today().isoformat())
-    try:
-        selected_date = datetime.strptime(selected, "%Y-%m-%d").date()
-    except ValueError:
-        selected_date = date.today()
+    selected_date = parse_date(request.values.get("date"), date.today())
     if request.method == "POST":
-        name = request.form.get("name", "").strip()
-        if not name:
-            flash("Nazwa zadania jest wymagana.", "danger")
-        else:
-            recurrence = request.form.get("recurrence", "none")
-            db.execute(
-                """INSERT INTO tasks
-                   (user_id, category_id, goal_id, name, description, date, time,
-                    due_date, priority, status, reminder, recurrence, recurrence_days,
-                    recurrence_interval)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'zaplanowane', ?, ?, ?, ?)""",
-                (session["user_id"],
-                 owned_reference(db, "categories", request.form.get("category_id")),
-                 owned_reference(db, "goals", request.form.get("goal_id")),
-                 name, request.form.get("description", "").strip(),
-                 selected_date.isoformat(), request.form.get("time") or None,
-                 request.form.get("due_date") or None,
-                 int(request.form.get("priority", 2)),
-                 request.form.get("reminder") or None,
-                 recurrence,
-                 request.form.get("recurrence_days") or None,
-                 int(request.form.get("recurrence_interval", 1))),
-            )
-            db.commit()
+        if save_task(db, request.form, selected_date):
             flash("Zadanie dodane.", "success")
             return redirect(url_for("planner", date=selected_date.isoformat()))
-
-    priority = request.args.get("priority")
-    category_id = request.args.get("category")
-    query = """SELECT t.*, c.name category_name, c.color category_color
-               FROM tasks t LEFT JOIN categories c ON c.id = t.category_id
-               WHERE t.user_id = ? AND t.date = ?"""
-    params = [session["user_id"], selected_date.isoformat()]
-    if priority:
-        query += " AND t.priority = ?"
-        params.append(priority)
-    if category_id:
-        query += " AND t.category_id = ?"
-        params.append(category_id)
-    query += " ORDER BY t.priority DESC, t.time"
-    tasks = db.execute(query, params).fetchall()
+    tasks = tasks_for_range(db, session["user_id"], selected_date, selected_date)
     categories = db.execute(
         "SELECT * FROM categories WHERE user_id = ? ORDER BY name",
-        (session["user_id"],),
-    ).fetchall()
-    goals = db.execute(
-        "SELECT * FROM goals WHERE user_id = ? AND archived = 0",
         (session["user_id"],),
     ).fetchall()
     note = db.execute(
         "SELECT * FROM notes WHERE user_id = ? AND date = ?",
         (session["user_id"], selected_date.isoformat()),
     ).fetchone()
-    return render_template("planner.html", tasks=tasks, categories=categories,
-                           goals=goals, selected_date=selected_date, note=note)
+    return render_template(
+        "planner.html", tasks=tasks, categories=categories,
+        selected_date=selected_date, note=note,
+    )
+
+
+@app.route("/tasks/<int:task_id>/edit", methods=["GET", "POST"])
+def task_edit(task_id: int):
+    db = get_db()
+    task = owned(db, "tasks", task_id)
+    if request.method == "POST":
+        task_date = parse_date(request.form.get("date"), date.fromisoformat(task["date"]))
+        if save_task(db, request.form, task_date, task_id):
+            flash("Zadanie zaktualizowane.", "success")
+            return redirect(url_for("planner", date=task_date.isoformat()))
+    categories = db.execute(
+        "SELECT * FROM categories WHERE user_id = ? ORDER BY name",
+        (session["user_id"],),
+    ).fetchall()
+    return render_template("task_edit.html", task=task, categories=categories)
 
 
 @app.route("/tasks/<int:task_id>/status", methods=["POST"])
-def task_status(task_id):
+def task_status(task_id: int):
     db = get_db()
-    owned(db, "tasks", task_id)
-    status = request.form.get("status", "wykonane")
-    db.execute("UPDATE tasks SET status = ? WHERE id = ?", (status, task_id))
+    task = owned(db, "tasks", task_id)
+    status = request.form.get("status")
+    if status not in {"wykonane", "zaplanowane"}:
+        abort(400)
+    occurrence_date = request.form.get("occurrence_date")
+    if occurrence_date and task["recurrence"] in {"daily", "weekly"}:
+        day = parse_date(occurrence_date, date.min)
+        first_day = date.fromisoformat(task["date"])
+        weekdays = {
+            int(value) for value in (task["recurrence_days"] or "").split(",")
+            if value.isdigit() and 1 <= int(value) <= 7
+        }
+        if task["recurrence"] == "weekly" and not weekdays:
+            weekdays = {first_day.isoweekday()}
+        valid_occurrence = (
+            day >= first_day and (
+                task["recurrence"] == "daily"
+                or day.isoweekday() in weekdays
+            )
+        )
+        if not valid_occurrence:
+            abort(400)
+        db.execute(
+            """INSERT INTO task_occurrences (task_id, date, status) VALUES (?, ?, ?)
+               ON CONFLICT(task_id, date) DO UPDATE SET status = excluded.status""",
+            (task_id, day.isoformat(), status),
+        )
+    else:
+        db.execute(
+            "UPDATE tasks SET status = ? WHERE id = ? AND user_id = ?",
+            (status, task_id, session["user_id"]),
+        )
     db.commit()
     return redirect(request.referrer or url_for("today"))
 
 
 @app.route("/tasks/<int:task_id>/delete", methods=["POST"])
-def task_delete(task_id):
+def task_delete(task_id: int):
     db = get_db()
     owned(db, "tasks", task_id)
-    db.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+    db.execute(
+        "DELETE FROM tasks WHERE id = ? AND user_id = ?",
+        (task_id, session["user_id"]),
+    )
     db.commit()
     flash("Zadanie usunięte.", "success")
-    return redirect(request.referrer or url_for("planner"))
+    return redirect(request.referrer or url_for("today"))
+
+
+@app.route("/quick/task", methods=["POST"])
+def quick_task():
+    db = get_db()
+    if save_task(db, request.form, date.today()):
+        flash("Zadanie dodane.", "success")
+    return redirect(url_for("today"))
 
 
 @app.route("/notes/save", methods=["POST"])
 def notes_save():
+    note_date = parse_date(request.form.get("date"), date.today()).isoformat()
     db = get_db()
-    note_date = request.form.get("date", date.today().isoformat())
-    content = request.form.get("content", "").strip()
     db.execute(
         """INSERT INTO notes (user_id, date, content) VALUES (?, ?, ?)
            ON CONFLICT(user_id, date) DO UPDATE SET content = excluded.content""",
-        (session["user_id"], note_date, content),
+        (session["user_id"], note_date, request.form.get("content", "").strip()),
     )
     db.commit()
     flash("Notatka zapisana.", "success")
     return redirect(request.referrer or url_for("today"))
 
 
-@app.route("/quick/task", methods=["POST"])
-def quick_task():
-    name = request.form.get("name", "").strip()
-    if not name:
-        flash("Wpisz nazwę zadania.", "danger")
-        return redirect(url_for("today"))
-    db = get_db()
-    db.execute(
-        "INSERT INTO tasks (user_id, name, date, priority) VALUES (?, ?, ?, 3)",
-        (session["user_id"], name, date.today().isoformat()),
-    )
-    db.commit()
-    flash("Dodano zadanie na dziś.", "success")
-    return redirect(url_for("today"))
-
-
 @app.route("/goals", methods=["GET", "POST"])
 def goals():
     db = get_db()
     if request.method == "POST":
+        kind = request.form.get("kind", "goal")
         name = request.form.get("name", "").strip()
-        target = request.form.get("target_value")
-        if not name or not target:
-            flash("Nazwa i wartość docelowa są wymagane.", "danger")
-        else:
+        category_id = owned_category_id(db, request.form.get("category_id"))
+        if not name:
+            flash("Wpisz nazwę.", "danger")
+        elif kind not in {"goal", "habit"}:
+            abort(400)
+        elif kind == "habit":
+            target_text = request.form.get("target_value", "").strip()
+            target_value = parse_optional_number(target_text)
+            if target_text and (target_value is None or target_value <= 0):
+                flash("Wartość docelowa musi być dodatnią liczbą.", "danger")
+                return redirect(url_for("goals"))
             db.execute(
-                """INSERT INTO goals
-                   (user_id, category_id, name, description, goal_type, start_date,
-                    end_date, unit, initial_value, target_value, current_value)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (session["user_id"],
-                 owned_reference(db, "categories", request.form.get("category_id")),
-                 name, request.form.get("description", "").strip(),
-                 request.form.get("goal_type", "ilościowy"),
-                 request.form.get("start_date", date.today().isoformat()),
-                 request.form.get("end_date") or None,
-                 request.form.get("unit", "szt."),
-                 float(request.form.get("initial_value", 0)),
-                 float(target),
-                 float(request.form.get("current_value", request.form.get("initial_value", 0)))) ,
+                """INSERT INTO habits (user_id, category_id, name, habit_type, target_value, unit)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (session["user_id"], category_id, name,
+                 request.form.get("habit_type", "ogólny"),
+                 target_value,
+                 request.form.get("unit", "").strip() or None),
             )
             db.commit()
-            flash("Cel został utworzony.", "success")
-            return redirect(url_for("goals"))
-    items = db.execute(
-        """SELECT g.*, c.name category_name, c.color category_color
-           FROM goals g LEFT JOIN categories c ON c.id = g.category_id
+            flash("Nawyk dodany.", "success")
+        else:
+            target = parse_optional_number(request.form.get("target_value"))
+            if target is None or target <= 0:
+                flash("Wartość docelowa musi być większa od zera.", "danger")
+            else:
+                start = parse_date(request.form.get("start_date"), date.today())
+                period_text = request.form.get("period_days", "").strip()
+                period = parse_optional_integer(period_text)
+                if period_text and not period:
+                    flash("Okres podaj jako liczbę większą od zera.", "danger")
+                    return redirect(url_for("goals"))
+                end_date = parse_date(request.form.get("end_date"), start)
+                if request.form.get("end_date"):
+                    if end_date < start:
+                        flash("Termin celu nie może poprzedzać daty rozpoczęcia.", "danger")
+                        return redirect(url_for("goals"))
+                    end_value = end_date.isoformat()
+                elif period:
+                    end_value = (start + timedelta(days=period)).isoformat()
+                else:
+                    end_value = None
+                db.execute(
+                    """INSERT INTO goals
+                       (user_id, category_id, name, start_date, end_date, unit,
+                        target_value, current_value)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, 0)""",
+                    (session["user_id"], category_id, name, start.isoformat(),
+                     end_value, request.form.get("unit", "").strip() or "szt.", target),
+                )
+                db.commit()
+                flash("Cel dodany.", "success")
+        return redirect(url_for("goals"))
+
+    goal_items = db.execute(
+        """SELECT g.*, c.name category_name FROM goals g
+           LEFT JOIN categories c ON c.id = g.category_id
            WHERE g.user_id = ? ORDER BY g.archived, g.end_date""",
+        (session["user_id"],),
+    ).fetchall()
+    habits = db.execute(
+        """SELECT h.*, c.name category_name, hl.value log_value
+           FROM habits h LEFT JOIN categories c ON c.id = h.category_id
+           LEFT JOIN habit_logs hl ON hl.habit_id = h.id AND hl.date = ?
+           WHERE h.user_id = ? AND h.active = 1 ORDER BY h.name""",
+        (date.today().isoformat(), session["user_id"]),
+    ).fetchall()
+    habit_history = db.execute(
+        """SELECT h.name, hl.date, hl.value FROM habit_logs hl
+           JOIN habits h ON h.id = hl.habit_id
+           WHERE h.user_id = ? ORDER BY hl.date DESC LIMIT 10""",
         (session["user_id"],),
     ).fetchall()
     categories = db.execute(
         "SELECT * FROM categories WHERE user_id = ? ORDER BY name",
         (session["user_id"],),
     ).fetchall()
-    return render_template("goals.html", goals=items, categories=categories)
+    suggested_category = db.execute(
+        "SELECT id FROM categories WHERE user_id = ? AND name = ? COLLATE NOCASE",
+        (session["user_id"], request.args.get("category", "")),
+    ).fetchone()
+    defaults = {
+        "kind": request.args.get("kind", "goal"),
+        "name": request.args.get("name", ""),
+        "target_value": request.args.get("target", ""),
+        "unit": request.args.get("unit", ""),
+        "category_id": suggested_category["id"] if suggested_category else None,
+    }
+    return render_template(
+        "goals.html", goals=goal_items, habits=habits,
+        habit_history=habit_history, categories=categories, defaults=defaults,
+    )
+
+
+def parse_optional_number(value: str | None) -> float | None:
+    if not value:
+        return None
+    try:
+        number = float(value)
+        return number if math.isfinite(number) else None
+    except ValueError:
+        return None
+
+
+def parse_optional_integer(value: str | None) -> int | None:
+    if not value:
+        return None
+    try:
+        return max(0, int(value))
+    except ValueError:
+        return None
 
 
 @app.route("/goals/<int:goal_id>/progress", methods=["POST"])
-def goal_progress(goal_id):
+def goal_progress(goal_id: int):
     db = get_db()
     owned(db, "goals", goal_id)
-    value = float(request.form.get("value", 0))
-    note = request.form.get("note", "").strip()
+    value = parse_optional_number(request.form.get("value"))
+    if value is None or value <= 0:
+        flash("Postęp musi być większy od zera.", "danger")
+        return redirect(url_for("goals"))
     db.execute(
         "INSERT INTO goal_entries (goal_id, value, note, entry_date) VALUES (?, ?, ?, ?)",
-        (goal_id, value, note, date.today().isoformat()),
+        (goal_id, value, request.form.get("note", "").strip(), date.today().isoformat()),
     )
     db.execute(
         "UPDATE goals SET current_value = current_value + ? WHERE id = ?",
         (value, goal_id),
     )
     db.commit()
-    flash("Postęp celu zarejestrowany.", "success")
+    flash("Postęp zapisany.", "success")
     return redirect(url_for("goals"))
 
 
 @app.route("/goals/<int:goal_id>/archive", methods=["POST"])
-def goal_archive(goal_id):
+def goal_archive(goal_id: int):
     db = get_db()
     owned(db, "goals", goal_id)
     db.execute(
@@ -435,59 +561,34 @@ def goal_archive(goal_id):
     return redirect(url_for("goals"))
 
 
-@app.route("/habits", methods=["GET", "POST"])
+@app.route("/habits")
 def habits():
-    db = get_db()
-    today_iso = date.today().isoformat()
-    if request.method == "POST":
-        name = request.form.get("name", "").strip()
-        if name:
-            db.execute(
-                """INSERT INTO habits (user_id, category_id, name, habit_type, target_value, unit)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (session["user_id"],
-                 owned_reference(db, "categories", request.form.get("category_id")), name,
-                 request.form.get("habit_type", "ogólny"),
-                 request.form.get("target_value") or None,
-                 request.form.get("unit") or None),
-            )
-            db.commit()
-            flash("Nawyk dodany.", "success")
-        return redirect(url_for("habits"))
-    items = db.execute(
-        """SELECT h.*, c.name category_name, c.color category_color,
-                  hl.value log_value
-           FROM habits h LEFT JOIN categories c ON c.id = h.category_id
-           LEFT JOIN habit_logs hl ON hl.habit_id = h.id AND hl.date = ?
-           WHERE h.user_id = ? AND h.active = 1 ORDER BY h.name""",
-        (today_iso, session["user_id"]),
-    ).fetchall()
-    categories = db.execute(
-        "SELECT * FROM categories WHERE user_id = ? ORDER BY name",
-        (session["user_id"],),
-    ).fetchall()
-    return render_template("habits.html", habits=items, categories=categories)
+    return redirect(url_for("goals"))
 
 
 @app.route("/habits/<int:habit_id>/log", methods=["POST"])
-def habit_log(habit_id):
+def habit_log(habit_id: int):
     db = get_db()
-    row = db.execute(
-        "SELECT * FROM habits WHERE id = ? AND user_id = ?",
+    habit = db.execute(
+        "SELECT id FROM habits WHERE id = ? AND user_id = ?",
         (habit_id, session["user_id"]),
     ).fetchone()
-    if not row:
+    if habit is None:
         abort(404)
-    value = float(request.form.get("value", 1))
-    db.execute(
-        """INSERT INTO habit_logs (habit_id, date, value, note) VALUES (?, ?, ?, ?)
-           ON CONFLICT(habit_id, date) DO UPDATE SET value = excluded.value,
-           note = excluded.note""",
-        (habit_id, date.today().isoformat(), value, request.form.get("note", "").strip()),
-    )
+    log_date = parse_date(request.form.get("date"), date.today()).isoformat()
+    if request.form.get("value") == "0":
+        db.execute(
+            "DELETE FROM habit_logs WHERE habit_id = ? AND date = ?",
+            (habit_id, log_date),
+        )
+    else:
+        db.execute(
+            """INSERT INTO habit_logs (habit_id, date, value, note) VALUES (?, ?, 1, '')
+               ON CONFLICT(habit_id, date) DO UPDATE SET value = 1""",
+            (habit_id, log_date),
+        )
     db.commit()
-    flash("Dzisiejszy nawyk zapisany.", "success")
-    return redirect(url_for("habits"))
+    return redirect(request.referrer or url_for("goals"))
 
 
 @app.route("/categories", methods=["GET", "POST"])
@@ -495,20 +596,26 @@ def categories():
     db = get_db()
     if request.method == "POST":
         name = request.form.get("name", "").strip()
-        if name:
+        if not name:
+            flash("Wpisz nazwę kategorii.", "danger")
+        elif db.execute(
+            "SELECT 1 FROM categories WHERE user_id = ? AND name = ? COLLATE NOCASE",
+            (session["user_id"], name),
+        ).fetchone():
+            flash("Taka kategoria już istnieje.", "warning")
+        else:
             db.execute(
                 "INSERT INTO categories (user_id, name, color, icon) VALUES (?, ?, ?, ?)",
-                (session["user_id"], name, request.form.get("color", "#7A9B76"),
-                 request.form.get("icon", "bi-circle")),
+                (session["user_id"], name, "#7A9B76", "bi-circle"),
             )
             db.commit()
             flash("Kategoria dodana.", "success")
-        return redirect(url_for("categories"))
-    items = db.execute(
+        return redirect(url_for("goals"))
+    categories = db.execute(
         "SELECT * FROM categories WHERE user_id = ? ORDER BY name",
         (session["user_id"],),
     ).fetchall()
-    return render_template("categories.html", categories=items)
+    return render_template("categories.html", categories=categories)
 
 
 @app.route("/statistics")
@@ -516,122 +623,58 @@ def statistics():
     db = get_db()
     user_id = session["user_id"]
     period = request.args.get("period", "month")
-    end = date.today()
-    match period:
-        case "week":
-            start = end - timedelta(days=7)
-        case "quarter":
-            start = end - timedelta(days=90)
-        case "year":
-            start = end - timedelta(days=365)
-        case _:
-            start = end.replace(day=1)
-    start_param = request.args.get("start", start.isoformat())
-    end_param = request.args.get("end", end.isoformat())
-    try:
-        start = datetime.strptime(start_param, "%Y-%m-%d").date()
-        end = datetime.strptime(end_param, "%Y-%m-%d").date()
-    except ValueError:
-        start, end = date.today().replace(day=1), date.today()
-
-    summary = db.execute(
-        """SELECT COUNT(*) total,
-                  SUM(CASE WHEN status = 'wykonane' THEN 1 ELSE 0 END) done
-           FROM tasks WHERE user_id = ? AND date BETWEEN ? AND ?""",
-        (user_id, start.isoformat(), end.isoformat()),
-    ).fetchone()
-    category_stats = db.execute(
-        """SELECT c.name, c.color,
-                  COUNT(t.id) total,
-                  SUM(CASE WHEN t.status = 'wykonane' THEN 1 ELSE 0 END) done
-           FROM tasks t JOIN categories c ON c.id = t.category_id
-           WHERE t.user_id = ? AND t.date BETWEEN ? AND ?
-           GROUP BY c.id, c.name, c.color ORDER BY total DESC""",
-        (user_id, start.isoformat(), end.isoformat()),
-    ).fetchall()
-    habit_stats = db.execute(
-        """SELECT h.name, COUNT(hl.id) logs,
-                  COALESCE(MAX(hl.value), 0) max_value
-           FROM habits h LEFT JOIN habit_logs hl ON hl.habit_id = h.id
-           WHERE h.user_id = ? AND hl.date BETWEEN ? AND ?
-           GROUP BY h.id, h.name""",
-        (user_id, start.isoformat(), end.isoformat()),
-    ).fetchall()
+    today_date = date.today()
+    if period == "week":
+        start = today_date - timedelta(days=6)
+    elif period == "year":
+        start = today_date.replace(month=1, day=1)
+    else:
+        period = "month"
+        start = today_date.replace(day=1)
+    start_value, end_value = start.isoformat(), today_date.isoformat()
+    period_tasks = tasks_for_range(db, user_id, start, today_date)
+    total = len(period_tasks)
+    done = sum(task["status"] == "wykonane" for task in period_tasks)
+    category_totals = {}
+    for task in period_tasks:
+        if task["category_name"]:
+            stats = category_totals.setdefault(
+                task["category_name"], {"name": task["category_name"], "total": 0, "done": 0}
+            )
+            stats["total"] += 1
+            stats["done"] += task["status"] == "wykonane"
+    category_stats = sorted(
+        category_totals.values(), key=lambda item: item["total"], reverse=True
+    )
     goal_stats = db.execute(
-        """SELECT g.name, g.current_value, g.target_value, g.unit,
-                  c.name category_name
-           FROM goals g LEFT JOIN categories c ON c.id = g.category_id
-           WHERE g.user_id = ?""",
+        """SELECT name, current_value, target_value, unit FROM goals
+           WHERE user_id = ? AND archived = 0 ORDER BY name""",
         (user_id,),
     ).fetchall()
-    total = summary["total"] or 0
-    done = summary["done"] or 0
-    percent = round(done / total * 100) if total else 0
-    weighted = db.execute(
-        """SELECT COALESCE(SUM(CASE WHEN status='wykonane' THEN priority ELSE 0 END), 0)
-                  / NULLIF(SUM(priority), 0) weighted
-           FROM tasks WHERE user_id = ? AND date BETWEEN ? AND ?""",
-        (user_id, start.isoformat(), end.isoformat()),
-    ).fetchone()["weighted"]
-    weighted_percent = round((weighted or 0) * 100)
-    return render_template(
-        "statistics.html", period=period, start=start, end=end,
-        total=total, done=done, percent=percent,
-        weighted_percent=weighted_percent,
-        category_stats=category_stats, habit_stats=habit_stats,
-        goal_stats=goal_stats,
-    )
-
-
-@app.route("/statistics/export")
-def statistics_export():
-    db = get_db()
-    start = request.args.get("start", date.today().replace(day=1).isoformat())
-    end = request.args.get("end", date.today().isoformat())
-    rows = db.execute(
-        """SELECT t.date, t.name, t.status, t.priority, c.name category
-           FROM tasks t LEFT JOIN categories c ON c.id = t.category_id
-           WHERE t.user_id = ? AND t.date BETWEEN ? AND ?
-           ORDER BY t.date, t.priority DESC""",
-        (session["user_id"], start, end),
+    habit_stats = db.execute(
+        """SELECT h.name, COUNT(hl.id) logs FROM habits h
+           LEFT JOIN habit_logs hl ON hl.habit_id = h.id
+           AND hl.date BETWEEN ? AND ?
+           WHERE h.user_id = ? GROUP BY h.id, h.name ORDER BY h.name""",
+        (start_value, end_value, user_id),
     ).fetchall()
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow(["Data", "Zadanie", "Status", "Priorytet", "Kategoria"])
-    for row in rows:
-        writer.writerow([row["date"], row["name"], row["status"], row["priority"], row["category"]])
-    return Response(
-        output.getvalue(),
-        mimetype="text/csv",
-        headers={"Content-Disposition": "attachment; filename=lifetrack_statystyki.csv"},
+    percent = round(done / total * 100) if total else 0
+    return render_template(
+        "statistics.html", period=period, start=start, end=today_date,
+        total=total, done=done, remaining=total - done, percent=percent,
+        category_stats=category_stats, goal_stats=goal_stats,
+        habit_stats=habit_stats,
     )
 
 
-@app.route("/settings", methods=["GET", "POST"])
+@app.route("/settings")
 def settings():
-    db = get_db()
-    if request.method == "POST":
-        db.execute(
-            """INSERT INTO settings (user_id, reminder_minutes, theme)
-               VALUES (?, ?, ?)
-               ON CONFLICT(user_id) DO UPDATE SET reminder_minutes = excluded.reminder_minutes,
-               theme = excluded.theme""",
-            (session["user_id"], int(request.form.get("reminder_minutes", 30)),
-             request.form.get("theme", "jasny")),
-        )
-        db.commit()
-        flash("Ustawienia zapisane.", "success")
-        return redirect(url_for("settings"))
-    values = db.execute(
-        "SELECT * FROM settings WHERE user_id = ?", (session["user_id"],)
-    ).fetchone()
-    return render_template("settings.html", settings=values)
+    return redirect(url_for("today"))
 
 
 @app.errorhandler(400)
 def bad_request(error):
-    flash("Niepoprawne żądanie formularza.", "danger")
-    return redirect(request.referrer or url_for("today")), 400
+    return render_template("errors/404.html"), 400
 
 
 @app.errorhandler(404)
@@ -640,5 +683,4 @@ def not_found(error):
 
 
 if __name__ == "__main__":
-    init_db()
     app.run(host="0.0.0.0", port=5000)
