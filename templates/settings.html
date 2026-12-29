@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Ustawienia – LifeTrack{% endblock %}
+{% block content %}
+<header class="page-header"><div><span class="eyebrow">Personalizacja</span><h1>Ustawienia</h1></div></header>
+<div class="row g-4"><div class="col-lg-7"><section class="card section-card"><h2>Preferencje</h2><form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label class="form-label">Przygotuj przypomnienie (minuty przed terminem)</label><input type="number" min="0" max="1440" class="form-control mb-3" name="reminder_minutes" value="{{ settings.reminder_minutes if settings else 30 }}"><label class="form-label">Motyw</label><select class="form-select mb-4" name="theme"><option value="jasny" {{ 'selected' if not settings or settings.theme=='jasny' }}>Jasny kremowy</option><option value="zielony" {{ 'selected' if settings and settings.theme=='zielony' }}>Szałwiowy</option></select><button class="btn btn-sage">Zapisz ustawienia</button></form></section></div>
+<div class="col-lg-5"><section class="card section-card"><h2>Konto</h2><p>Zalogowany użytkownik: <strong>{{ session.user_name }}</strong></p><form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn btn-outline-danger">Wyloguj się</button></form></section></div></div>
+{% endblock %}

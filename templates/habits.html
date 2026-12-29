@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Nawyki – LifeTrack{% endblock %}
+{% block content %}
+<header class="page-header"><div><span class="eyebrow">Codzienna regularność</span><h1>Nawyki</h1></div><button class="btn btn-sage" data-bs-toggle="collapse" data-bs-target="#habitForm"><i class="bi bi-plus"></i> Dodaj nawyk</button></header>
+<section id="habitForm" class="collapse card section-card mb-4">
+  <form method="post" class="row g-3">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="col-md-4"><input class="form-control" name="name" placeholder="Nazwa nawyku" required></div>
+    <div class="col-md-3"><select class="form-select" name="habit_type"><option>ogólny</option><option>Nawodnienie</option><option>Aktywność fizyczna</option><option>Czytanie</option><option>Nauka</option><option>Finanse</option><option>Zdrowie</option></select></div>
+    <div class="col-md-2"><input type="number" step="0.1" class="form-control" name="target_value" placeholder="Cel"></div>
+    <div class="col-md-3"><input class="form-control" name="unit" placeholder="Jednostka"></div>
+    <div class="col-12 text-end"><button class="btn btn-sage">Dodaj</button></div>
+  </form>
+</section>
+<div class="row g-3">
+{% for habit in habits %}
+<div class="col-md-6 col-xl-4"><article class="card habit-card">
+  <div class="d-flex justify-content-between"><span class="category-pill" style="--pill: {{ habit.category_color or '#7A9B76' }}"><i class="bi bi-arrow-repeat"></i> {{ habit.category_name or habit.habit_type }}</span>{% if habit.log_value is not none %}<span class="badge bg-sage">Wykonano dziś</span>{% endif %}</div>
+  <h2>{{ habit.name }}</h2>
+  <form method="post" action="{{ url_for('habit_log', habit_id=habit.id) }}" class="mt-3">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="input-group"><input type="number" step="0.1" class="form-control" name="value" value="{{ habit.log_value if habit.log_value is not none else (habit.target_value or 1) }}"><span class="input-group-text">{{ habit.unit or 'raz' }}</span><button class="btn btn-sage">Zapisz</button></div>
+  </form>
+</article></div>
+{% else %}<div class="col-12"><p class="empty-state card p-4">Nie masz jeszcze aktywnych nawyków.</p></div>{% endfor %}
+</div>
+{% endblock %}

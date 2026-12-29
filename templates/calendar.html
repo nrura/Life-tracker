@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Kalendarz – LifeTrack{% endblock %}
+{% block content %}
+<header class="page-header"><div><span class="eyebrow">Widok miesięczny</span><h1>{{ month.strftime('%B %Y') }}</h1></div><div class="d-flex gap-2"><a class="btn btn-outline-sage" href="{{ url_for('calendar', month=prev_month.strftime('%Y-%m')) }}"><i class="bi bi-chevron-left"></i></a><a class="btn btn-outline-sage" href="{{ url_for('calendar') }}">Dziś</a><a class="btn btn-outline-sage" href="{{ url_for('calendar', month=next_month.strftime('%Y-%m')) }}"><i class="bi bi-chevron-right"></i></a></div></header>
+<section class="card calendar-card">
+<div class="calendar-grid calendar-head">{% for day in ['Pon','Wt','Śr','Czw','Pt','Sob','Nie'] %}<div>{{ day }}</div>{% endfor %}</div>
+<div class="calendar-grid">
+{% set first_weekday = (month.weekday()) %}
+{% for _ in range(first_weekday) %}<div class="calendar-day muted"></div>{% endfor %}
+{% set ns = namespace(year=month.year, month=month.month) %}
+{% set days = days_in_month %}
+{% set ds = month.replace(day=day).isoformat() %}
+<a class="calendar-day" href="{{ url_for('planner', date=ds) }}"><strong>{{ day }}</strong>{% for task in tasks if task.date == ds %}<span class="calendar-task" style="--task: {{ task.category_color or '#7A9B76' }}">{{ task.name }}</span>{% endfor %}</a>
+{% endfor %}
+</div>
+</section>
+{% endblock %}

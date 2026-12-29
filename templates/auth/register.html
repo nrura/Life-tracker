@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Rejestracja – LifeTrack{% endblock %}
+{% block content %}
+<div class="auth-card card p-4">
+  <h1 class="h3 mb-3">Utwórz konto</h1>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="form-label">Imię</label>
+    <input class="form-control mb-3" name="name" minlength="2" required>
+    <label class="form-label">E-mail</label>
+    <input class="form-control mb-3" type="email" name="email" required>
+    <label class="form-label">Hasło</label>
+    <input class="form-control mb-4" type="password" name="password" minlength="8" required>
+    <button class="btn btn-sage w-100">Zarejestruj się</button>
+  </form>
+  <p class="text-center mt-3 mb-0"><a href="{{ url_for('login') }}">Mam już konto</a></p>
+</div>
+{% endblock %}

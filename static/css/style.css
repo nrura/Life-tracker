@@ -1,0 +1,62 @@
+:root {
+  --cream: #f7f5ed;
+  --sage: #7a9274;
+  --sage-dark: #5d7058;
+  --ink: #2f3830;
+  --muted: #7b8278;
+  --border: #e8e6dc;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--cream); color: var(--ink); font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+.sidebar { position: fixed; inset: 0 auto 0 0; width: 220px; padding: 28px 18px; background: #fff; border-right: 1px solid var(--border); z-index: 20; }
+.brand { display: block; margin: 0 10px 38px; color: var(--ink); font-size: 1.25rem; font-weight: 750; text-decoration: none; }
+.brand i, .text-sage { color: var(--sage); }
+.sidebar nav { display: flex; flex-direction: column; gap: 5px; }
+.sidebar nav a { display: flex; align-items: center; gap: 12px; padding: 11px 12px; border-radius: 10px; color: #667067; text-decoration: none; }
+.sidebar nav a:hover { background: #f1f3ed; color: var(--sage-dark); }
+.sidebar nav i { width: 20px; font-size: 1.05rem; }
+.main-content { margin-left: 220px; padding: 38px 44px 60px; min-height: 100vh; }
+.auth-content { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+.auth-card { width: min(430px, 100%); border: 0; box-shadow: 0 18px 50px rgba(63,75,61,.10); }
+.setup-wrap { width: min(680px, 100%); }
+.setup-wrap .card { border: 0; box-shadow: 0 18px 50px rgba(63,75,61,.10); }
+.card { border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 6px 20px rgba(63,75,61,.045); background: #fff; }
+.section-card { padding: 22px; }
+.section-card h2 { margin: 0 0 18px; font-size: 1.05rem; font-weight: 750; }
+.page-header { display: flex; align-items: end; justify-content: space-between; margin-bottom: 28px; }
+.page-header h1 { margin: 4px 0 0; font-size: clamp(1.7rem, 3vw, 2.35rem); letter-spacing: -.03em; }
+.eyebrow { color: var(--sage); font-size: .72rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+.date-chip { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; color: var(--muted); }
+.btn-sage { background: var(--sage); border-color: var(--sage); color: #fff; }
+.btn-sage:hover, .btn-sage:focus { background: var(--sage-dark); border-color: var(--sage-dark); color: #fff; }
+.btn-outline-sage { color: var(--sage-dark); border-color: #bdc9b8; }
+.btn-outline-sage:hover { background: var(--sage); border-color: var(--sage); color: #fff; }
+.bg-sage { background: var(--sage) !important; }
+.metric-card { min-height: 96px; display: flex; align-items: center; gap: 14px; padding: 18px; border: 1px solid var(--border); border-radius: 14px; background: #fff; }
+.metric-card i { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px; background: #edf1ea; color: var(--sage); font-size: 1.25rem; }
+.metric-card strong { display: block; font-size: 1.45rem; line-height: 1; }.metric-card span { color: var(--muted); font-size: .82rem; }
+.card-header-flex { display: flex; align-items: center; justify-content: space-between; }
+.task-row, .habit-row, .compact-row { display: flex; align-items: center; min-height: 62px; gap: 12px; border-top: 1px solid #eff0e9; }
+.task-row:first-of-type, .habit-row:first-of-type { border-top: 0; }
+.task-main { flex: 1; }.task-main strong, .task-main small { display: block; }.task-main small, .habit-row small { color: var(--muted); margin-top: 3px; }
+.task-check, .habit-check, .icon-btn { border: 0; background: transparent; color: #9ba396; }
+.task-check { font-size: 1.35rem; }.task-check.done { color: var(--sage); }
+.habit-row { width: 100%; justify-content: space-between; }.habit-row div { display: grid; }.habit-row .habit-check { width: 34px; height: 34px; border: 1px solid var(--border); border-radius: 50%; }.habit-check.done { background: var(--sage); color: #fff; border-color: var(--sage); }
+.priority-dot { width: 8px; height: 8px; border-radius: 50%; }.priority-4 { background:#b66d6d }.priority-3 { background:#b68f66 }.priority-2 { background:#7a9274 }.priority-1 { background:#91a2ad }
+.quick-form, .task-form { padding: 14px 0 16px; }
+.goal-mini { margin-bottom: 16px; }.progress { height: 7px; background: #edf0e9; }.progress-bar { background: var(--sage); }
+.empty-state { color: var(--muted); padding: 22px 4px; text-align: center; }
+.goal-card, .habit-card { height: 100%; padding: 20px; }
+.goal-card h2, .habit-card h2 { margin: 16px 0 8px; font-size: 1.1rem; }.goal-card p { color: var(--muted); min-height: 42px; }
+.category-pill { display: inline-flex; align-items: center; gap: 6px; font-size: .75rem; color: #687163; }.category-pill i { color: var(--pill); }
+.goal-value { display:flex; justify-content:space-between; align-items:end; margin:10px 0 7px }.goal-value strong { font-size:1.35rem }.goal-value span { color:var(--muted); font-size:.82rem }
+.compact-row { justify-content: space-between; }.compact-row small { color: var(--muted); }.color-dot { width: 14px; height:14px; border-radius:50%; }
+.filter-card { padding: 16px; }
+.calendar-card { padding: 12px; }
+.calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); }.calendar-head div { padding: 10px; text-align: center; color: var(--muted); font-size:.78rem; }
+.calendar-day { min-height: 118px; padding: 8px; color: var(--ink); text-decoration:none; border: 1px solid #eff0e9; }.calendar-day:hover { background:#fafbf8 }.calendar-day strong { display:block; margin-bottom:5px }.calendar-day.muted { background:#fafafa }.calendar-task { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin:3px 0; padding:3px 5px; border-left:3px solid var(--task); background:#f5f6f1; border-radius:4px; font-size:.72rem }
+@media (max-width: 900px) {
+  .sidebar { position: fixed; inset: auto 0 0 0; width: 100%; height: 64px; padding: 6px 8px; border-top: 1px solid var(--border); border-right:0; }
+  .brand { display:none }.sidebar nav { height:100%; flex-direction:row; justify-content:space-around }.sidebar nav a { flex-direction:column; gap:1px; justify-content:center; padding:5px; font-size:.65rem }.sidebar nav i { width:auto }.sidebar nav a:nth-child(n+7) { display:none }
+  .main-content { margin-left:0; padding:24px 16px 86px }.page-header { align-items:center }.date-chip { display:none }.calendar-day { min-height:82px }.calendar-task { max-width:100% }
+}
