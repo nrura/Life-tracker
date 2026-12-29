@@ -3,18 +3,33 @@ import csv
 import io
 import secrets
 from datetime import date, datetime, timedelta
-from functools import wraps
 from flask import (Flask, redirect, render_template, request, session,
                    url_for, flash, abort, Response)
-from werkzeug.security import generate_password_hash, check_password_hash
 
 from database import get_db, init_db
 
 
 app = Flask(__name__)
-app.config["SECRET_KEY"] = os.environ.get("LIFETRACK_SECRET_KEY", "dev-only-change-me")
+app.config["SECRET_KEY"] = os.environ.get("LIFETRACK_SECRET_KEY")
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = os.environ.get("LIFETRACK_COOKIE_SECURE", "1") != "0"
 app.config["DATABASE"] = "lifetrack.db"
 init_db()
+if not app.config["SECRET_KEY"]:
+    db = get_db()
+    # Losowy klucz zapisany w SQLite utrzymuje sesje także po restarcie aplikacji.
+    try:
+        db.execute(
+            "INSERT OR IGNORE INTO app_secrets (name, value) VALUES (?, ?)",
+            ("session_signing", secrets.token_hex(32)),
+        )
+        db.commit()
+        app.config["SECRET_KEY"] = db.execute(
+            "SELECT value FROM app_secrets WHERE name = ?", ("session_signing",)
+        ).fetchone()["value"]
+    finally:
+        db.close()
 
 
 DEFAULT_CATEGORIES = [
@@ -33,17 +48,28 @@ DEFAULT_CATEGORIES = [
 ]
 
 
-def login_required(view):
-    @wraps(view)
-    def wrapped(*args, **kwargs):
-        if "user_id" not in session:
-            return redirect(url_for("login"))
-        return view(*args, **kwargs)
-    return wrapped
-
-
 @app.before_request
-def csrf_protection() -> None:
+def initialize_browser_profile() -> None:
+    db = get_db()
+    user = None
+    # Profil jest wybierany wyłącznie przez podpisaną sesję przeglądarki.
+    if "user_id" in session:
+        user = db.execute(
+            "SELECT id, name FROM users WHERE id = ?", (session["user_id"],)
+        ).fetchone()
+    if user is None:
+        session.clear()
+        cursor = db.execute(
+            "INSERT INTO users (name) VALUES (?)", ("Anonimowy użytkownik",)
+        )
+        user_id = cursor.lastrowid
+        seed_categories(db, user_id)
+        db.execute("INSERT INTO settings (user_id) VALUES (?)", (user_id,))
+        db.commit()
+        session["user_id"] = user_id
+        session["user_name"] = "Anonimowy użytkownik"
+    else:
+        session["user_name"] = user["name"]
     if "csrf_token" not in session:
         session["csrf_token"] = secrets.token_hex(32)
     if request.method == "POST":
@@ -82,66 +108,28 @@ def owned(db, table: str, item_id: int):
     return row
 
 
+def owned_reference(db, table: str, value: str | None) -> int | None:
+    if not value:
+        return None
+    try:
+        item_id = int(value)
+    except ValueError:
+        abort(400)
+    owned(db, table, item_id)
+    return item_id
+
+
 @app.route("/")
 def index():
-    if "user_id" not in session:
-        return redirect(url_for("login"))
+    user = get_db().execute(
+        "SELECT onboarded FROM users WHERE id = ?", (session["user_id"],)
+    ).fetchone()
+    if user and not user["onboarded"]:
+        return redirect(url_for("setup"))
     return redirect(url_for("today"))
 
 
-@app.route("/register", methods=["GET", "POST"])
-def register():
-    if request.method == "POST":
-        name = request.form.get("name", "").strip()
-        email = request.form.get("email", "").strip().lower()
-        password = request.form.get("password", "")
-        if len(name) < 2 or len(password) < 8 or "@" not in email:
-            flash("Wprowadź poprawne dane. Hasło musi mieć co najmniej 8 znaków.", "danger")
-            return render_template("auth/register.html")
-        db = get_db()
-        try:
-            cur = db.execute(
-                "INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)",
-                (name, email, generate_password_hash(password)),
-            )
-            user_id = cur.lastrowid
-            seed_categories(db, user_id)
-            db.execute("INSERT INTO settings (user_id) VALUES (?)", (user_id,))
-            db.commit()
-        except Exception:
-            db.rollback()
-            flash("Konto o tym adresie e-mail już istnieje.", "danger")
-            return render_template("auth/register.html")
-        session["user_id"] = user_id
-        session["user_name"] = name
-        return redirect(url_for("setup"))
-    return render_template("auth/register.html")
-
-
-@app.route("/login", methods=["GET", "POST"])
-def login():
-    if request.method == "POST":
-        email = request.form.get("email", "").strip().lower()
-        password = request.form.get("password", "")
-        db = get_db()
-        user = db.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
-        if user and check_password_hash(user["password_hash"], password):
-            session["user_id"] = user["id"]
-            session["user_name"] = user["name"]
-            return redirect(url_for("today"))
-        flash("Nieprawidłowy e-mail lub hasło.", "danger")
-    return render_template("auth/login.html")
-
-
-@app.route("/logout", methods=["POST"])
-@login_required
-def logout():
-    session.clear()
-    return redirect(url_for("login"))
-
-
 @app.route("/setup", methods=["GET", "POST"])
-@login_required
 def setup():
     db = get_db()
     categories = db.execute(
@@ -151,7 +139,17 @@ def setup():
     if request.method == "POST":
         goal_name = request.form.get("goal_name", "").strip()
         habit_name = request.form.get("habit_name", "").strip()
-        category_id = request.form.get("category_id") or None
+        category_name = request.form.get("category_name", "").strip()
+        if category_name:
+            cursor = db.execute(
+                "INSERT INTO categories (user_id, name) VALUES (?, ?)",
+                (session["user_id"], category_name),
+            )
+            category_id = cursor.lastrowid
+        else:
+            category_id = owned_reference(
+                db, "categories", request.form.get("category_id")
+            )
         if goal_name:
             db.execute(
                 """INSERT INTO goals (user_id, category_id, name, start_date,
@@ -172,8 +170,15 @@ def setup():
     return render_template("setup.html", categories=categories)
 
 
+@app.route("/setup/skip", methods=["POST"])
+def setup_skip():
+    db = get_db()
+    db.execute("UPDATE users SET onboarded = 1 WHERE id = ?", (session["user_id"],))
+    db.commit()
+    return redirect(url_for("today"))
+
+
 @app.route("/today")
-@login_required
 def today():
     db = get_db()
     user_id = session["user_id"]
@@ -216,7 +221,6 @@ def today():
 
 
 @app.route("/calendar")
-@login_required
 def calendar():
     month = request.args.get("month", date.today().strftime("%Y-%m"))
     try:
@@ -243,7 +247,6 @@ def calendar():
 
 
 @app.route("/planner", methods=["GET", "POST"])
-@login_required
 def planner():
     db = get_db()
     selected = request.args.get("date", date.today().isoformat())
@@ -264,8 +267,8 @@ def planner():
                     recurrence_interval)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'zaplanowane', ?, ?, ?, ?)""",
                 (session["user_id"],
-                 request.form.get("category_id") or None,
-                 request.form.get("goal_id") or None,
+                 owned_reference(db, "categories", request.form.get("category_id")),
+                 owned_reference(db, "goals", request.form.get("goal_id")),
                  name, request.form.get("description", "").strip(),
                  selected_date.isoformat(), request.form.get("time") or None,
                  request.form.get("due_date") or None,
@@ -310,7 +313,6 @@ def planner():
 
 
 @app.route("/tasks/<int:task_id>/status", methods=["POST"])
-@login_required
 def task_status(task_id):
     db = get_db()
     owned(db, "tasks", task_id)
@@ -321,7 +323,6 @@ def task_status(task_id):
 
 
 @app.route("/tasks/<int:task_id>/delete", methods=["POST"])
-@login_required
 def task_delete(task_id):
     db = get_db()
     owned(db, "tasks", task_id)
@@ -332,7 +333,6 @@ def task_delete(task_id):
 
 
 @app.route("/notes/save", methods=["POST"])
-@login_required
 def notes_save():
     db = get_db()
     note_date = request.form.get("date", date.today().isoformat())
@@ -348,7 +348,6 @@ def notes_save():
 
 
 @app.route("/quick/task", methods=["POST"])
-@login_required
 def quick_task():
     name = request.form.get("name", "").strip()
     if not name:
@@ -365,7 +364,6 @@ def quick_task():
 
 
 @app.route("/goals", methods=["GET", "POST"])
-@login_required
 def goals():
     db = get_db()
     if request.method == "POST":
@@ -379,7 +377,8 @@ def goals():
                    (user_id, category_id, name, description, goal_type, start_date,
                     end_date, unit, initial_value, target_value, current_value)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (session["user_id"], request.form.get("category_id") or None,
+                (session["user_id"],
+                 owned_reference(db, "categories", request.form.get("category_id")),
                  name, request.form.get("description", "").strip(),
                  request.form.get("goal_type", "ilościowy"),
                  request.form.get("start_date", date.today().isoformat()),
@@ -406,7 +405,6 @@ def goals():
 
 
 @app.route("/goals/<int:goal_id>/progress", methods=["POST"])
-@login_required
 def goal_progress(goal_id):
     db = get_db()
     owned(db, "goals", goal_id)
@@ -426,7 +424,6 @@ def goal_progress(goal_id):
 
 
 @app.route("/goals/<int:goal_id>/archive", methods=["POST"])
-@login_required
 def goal_archive(goal_id):
     db = get_db()
     owned(db, "goals", goal_id)
@@ -439,7 +436,6 @@ def goal_archive(goal_id):
 
 
 @app.route("/habits", methods=["GET", "POST"])
-@login_required
 def habits():
     db = get_db()
     today_iso = date.today().isoformat()
@@ -449,7 +445,8 @@ def habits():
             db.execute(
                 """INSERT INTO habits (user_id, category_id, name, habit_type, target_value, unit)
                    VALUES (?, ?, ?, ?, ?, ?)""",
-                (session["user_id"], request.form.get("category_id") or None, name,
+                (session["user_id"],
+                 owned_reference(db, "categories", request.form.get("category_id")), name,
                  request.form.get("habit_type", "ogólny"),
                  request.form.get("target_value") or None,
                  request.form.get("unit") or None),
@@ -473,7 +470,6 @@ def habits():
 
 
 @app.route("/habits/<int:habit_id>/log", methods=["POST"])
-@login_required
 def habit_log(habit_id):
     db = get_db()
     row = db.execute(
@@ -495,7 +491,6 @@ def habit_log(habit_id):
 
 
 @app.route("/categories", methods=["GET", "POST"])
-@login_required
 def categories():
     db = get_db()
     if request.method == "POST":
@@ -517,7 +512,6 @@ def categories():
 
 
 @app.route("/statistics")
-@login_required
 def statistics():
     db = get_db()
     user_id = session["user_id"]
@@ -590,7 +584,6 @@ def statistics():
 
 
 @app.route("/statistics/export")
-@login_required
 def statistics_export():
     db = get_db()
     start = request.args.get("start", date.today().replace(day=1).isoformat())
@@ -615,7 +608,6 @@ def statistics_export():
 
 
 @app.route("/settings", methods=["GET", "POST"])
-@login_required
 def settings():
     db = get_db()
     if request.method == "POST":

@@ -10,7 +10,6 @@
   <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet">
 </head>
 <body>
-  {% if session.user_id %}
   <aside class="sidebar">
     <a class="brand" href="{{ url_for('today') }}"><i class="bi bi-leaf"></i> LifeTrack</a>
     <nav>
@@ -24,8 +23,7 @@
       <a href="{{ url_for('settings') }}"><i class="bi bi-gear"></i><span>Ustawienia</span></a>
     </nav>
   </aside>
-  {% endif %}
-  <main class="{% if session.user_id %}main-content{% else %}auth-content{% endif %}">
+  <main class="main-content">
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for category, message in messages %}
         <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">

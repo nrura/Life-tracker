@@ -4,8 +4,9 @@ LifeTrack to pełna aplikacja internetowa do organizowania dnia, zadań, notatek
 
 ## Charakterystyka i funkcjonalności
 
-- rejestracja i logowanie z haszowanymi hasłami oraz izolacją danych,
-- konfigurator początkowy,
+- anonimowy profil tworzony automatycznie w podpisanej sesji przeglądarki,
+- izolację zadań, celów, nawyków, kategorii i ustawień pomiędzy sesjami,
+- konfigurator pierwszego uruchomienia z możliwością pominięcia,
 - dashboard „Dzisiaj” z zadaniami, zaległościami, nawykami i celami,
 - miesięczny kalendarz z przejściem do planera dnia,
 - planer dzienny z priorytetami, kategoriami i notatkami,
@@ -13,7 +14,13 @@ LifeTrack to pełna aplikacja internetowa do organizowania dnia, zadań, notatek
 - nawyki z dziennymi wpisami i jednostkami,
 - własne i domyślne kategorie,
 - statystyki z filtrami, wykresami i eksportem CSV,
-- ochronę formularzy przed CSRF i parametryzowane zapytania SQL.
+- ochronę formularzy przed CSRF, bezpieczne atrybuty cookie i parametryzowane zapytania SQL.
+
+LifeTrack nie wymaga konta, adresu e-mail ani hasła. Przy pierwszej wizycie aplikacja
+tworzy anonimowy profil w bazie SQLite i wiąże go z podpisanym, chronionym cookie
+przeglądarki. Dane są filtrowane według identyfikatora tego profilu; inne przeglądarki
+otrzymują odrębny profil. Nie czyść cookies, jeśli chcesz wrócić do zapisanych danych.
+Profile nie są odzyskiwalne po utracie cookie.
 
 Baza pozwala zapisywać cykliczność zadań w polach `recurrence`, `recurrence_interval` i `recurrence_days`. Pełne generowanie przyszłych wystąpień, edycja pojedynczego wystąpienia i zakończenie serii są planowanym dalszym modułem.
 
@@ -56,11 +63,18 @@ Alternatywnie:
 python app.py
 ```
 
-Przy pierwszym uruchomieniu baza i domyślne kategorie są tworzone automatycznie. Przed wdrożeniem ustaw klucz sesji:
+Przy pierwszym uruchomieniu baza i domyślne kategorie są tworzone automatycznie.
+Wdrożenie powinno używać trwałego, losowego klucza sesji ustawionego w środowisku:
 
 ```bash
 export LIFETRACK_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
 ```
+
+Cookie sesji ma domyślnie atrybuty `Secure`, `HttpOnly` i `SameSite=Lax`; aplikację
+w środowisku publicznym należy udostępniać przez HTTPS. Dla lokalnego serwera HTTP
+można ustawić `LIFETRACK_COOKIE_SECURE=0`. Jeśli `LIFETRACK_SECRET_KEY` nie jest
+ustawiony, aplikacja generuje klucz i zachowuje go w tabeli `app_secrets` bazy SQLite,
+co utrzymuje sesje pomiędzy restartami.
 
 ## Testy
 
@@ -81,16 +95,19 @@ Następnie otwórz port `5000`.
 
 ## PythonAnywhere
 
-1. Utwórz aplikację webową typu Flask.
+1. Utwórz aplikację webową typu Flask z obsługą HTTPS.
 2. Sklonuj repozytorium do katalogu projektu.
 3. Utwórz środowisko wirtualne i zainstaluj `requirements.txt`.
 4. W WSGI zaimportuj `from app import app as application`.
-5. Ustaw `LIFETRACK_SECRET_KEY` jako zmienną środowiskową.
+5. Ustaw stały `LIFETRACK_SECRET_KEY` jako zmienną środowiskową.
 6. Przeładuj aplikację. Katalog projektu musi umożliwiać zapis lokalnej bazy SQLite.
 
 ## Techniki i moduł analityczny
 
-Kod wykorzystuje funkcje i klasy pomocnicze, type hints, dekoratory tras wymagających logowania, wyjątki, operacje daty i czasu, instrukcje warunkowe i `match-case`, parametryzowane zapytania SQL oraz dziedziczenie szablonów Jinja2.
+Kod wykorzystuje funkcje i klasy pomocnicze, type hints, wyjątki, operacje daty i czasu,
+instrukcje warunkowe i `match-case`, parametryzowane zapytania SQL oraz dziedziczenie
+szablonów Jinja2. Przy aktualizacji starszej bazy ograniczenia pól logowania są
+migrowane do postaci opcjonalnej; istniejące profile i dane są zachowywane.
 
 Moduł statystyczny oblicza odsetek wykonanych zadań, ważony wskaźnik priorytetów, liczbę wykonanych i pozostałych zadań, realizację według kategorii oraz zapisane nawyki i cele. Dostępne są okresy tygodniowy, miesięczny, kwartalny, roczny i własny oraz eksport CSV.
 

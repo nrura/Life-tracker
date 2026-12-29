@@ -20,8 +20,8 @@ def init_db() -> None:
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
-            email TEXT NOT NULL UNIQUE,
-            password_hash TEXT NOT NULL,
+            email TEXT UNIQUE,
+            password_hash TEXT,
             onboarded INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
@@ -136,7 +136,41 @@ def init_db() -> None:
             theme TEXT NOT NULL DEFAULT 'jasny',
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         );
+        CREATE TABLE IF NOT EXISTS app_secrets (
+            name TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS idx_tasks_user_date ON tasks(user_id, date);
         CREATE INDEX IF NOT EXISTS idx_goal_entries_goal_date ON goal_entries(goal_id, entry_date);
         CREATE INDEX IF NOT EXISTS idx_habit_logs_date ON habit_logs(habit_id, date);
         """)
+        columns = {
+            row["name"]: row["notnull"]
+            for row in db.execute("PRAGMA table_info(users)").fetchall()
+        }
+        if columns.get("email") or columns.get("password_hash"):
+            db.execute("PRAGMA foreign_keys = OFF")
+            try:
+                db.execute("BEGIN")
+                db.execute("""
+                    CREATE TABLE users_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        name TEXT NOT NULL,
+                        email TEXT UNIQUE,
+                        password_hash TEXT,
+                        onboarded INTEGER NOT NULL DEFAULT 0,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+                db.execute("""
+                    INSERT INTO users_new (id, name, email, password_hash, onboarded, created_at)
+                    SELECT id, name, email, password_hash, onboarded, created_at FROM users
+                """)
+                db.execute("DROP TABLE users")
+                db.execute("ALTER TABLE users_new RENAME TO users")
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+            finally:
+                db.execute("PRAGMA foreign_keys = ON")
