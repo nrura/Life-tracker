@@ -1,17 +1,35 @@
+{# Widok miesiąca: komórki dni pokazują wystąpienia zadań wygenerowane przez Python.
+   Python przekazuje granice miesiąca i zadania, a poniższe pętle tworzą siatkę. #}
 {% extends "base.html" %}
 {% block title %}Kalendarz – LifeTrack{% endblock %}
 {% block content %}
-<header class="page-header"><div><span class="eyebrow">Widok miesięczny</span><h1>{{ month.strftime('%B %Y') }}</h1></div><div class="d-flex gap-2"><a class="btn btn-outline-sage" href="{{ url_for('calendar', month=prev_month.strftime('%Y-%m')) }}"><i class="bi bi-chevron-left"></i></a><a class="btn btn-outline-sage" href="{{ url_for('calendar') }}">Dziś</a><a class="btn btn-outline-sage" href="{{ url_for('calendar', month=next_month.strftime('%Y-%m')) }}"><i class="bi bi-chevron-right"></i></a></div></header>
+<header class="page-header">
+  <div><span class="eyebrow">Plan miesiąca</span><h1>{{ month.strftime('%B %Y') }}</h1></div>
+  <div class="d-flex gap-2">
+    <a class="btn btn-outline-sage" href="{{ url_for('calendar', month=prev_month.strftime('%Y-%m')) }}" aria-label="Poprzedni miesiąc"><i class="bi bi-chevron-left"></i></a>
+    <a class="btn btn-outline-sage" href="{{ url_for('calendar') }}">Dziś</a>
+    <a class="btn btn-outline-sage" href="{{ url_for('calendar', month=next_month.strftime('%Y-%m')) }}" aria-label="Następny miesiąc"><i class="bi bi-chevron-right"></i></a>
+  </div>
+</header>
 <section class="card calendar-card">
-<div class="calendar-grid calendar-head">{% for day in ['Pon','Wt','Śr','Czw','Pt','Sob','Nie'] %}<div>{{ day }}</div>{% endfor %}</div>
-<div class="calendar-grid">
-{% set first_weekday = (month.weekday()) %}
-{% for _ in range(first_weekday) %}<div class="calendar-day muted"></div>{% endfor %}
-{% set ns = namespace(year=month.year, month=month.month) %}
-{% set days = days_in_month %}
-{% set ds = month.replace(day=day).isoformat() %}
-<a class="calendar-day" href="{{ url_for('planner', date=ds) }}"><strong>{{ day }}</strong>{% for task in tasks if task.date == ds %}<span class="calendar-task" style="--task: {{ task.category_color or '#7A9B76' }}">{{ task.name }}</span>{% endfor %}</a>
-{% endfor %}
-</div>
+  {# Lista nazw dni zaczyna się od poniedziałku, zgodnie z month.weekday() w Pythonie. #}
+  <div class="calendar-grid calendar-head">{% for day_name in ['Pon','Wt','Śr','Czw','Pt','Sob','Nie'] %}<div>{{ day_name }}</div>{% endfor %}</div>
+  <div class="calendar-grid">
+    {# Puste komórki przesuwają dzień 1 do właściwej kolumny siatki tygodnia. #}
+    {% for _ in range(month.weekday()) %}<div class="calendar-day muted"></div>{% endfor %}
+    {# range nie obejmuje końca, dlatego +1 uwzględnia ostatni dzień miesiąca. #}
+    {% for day in range(1, days_in_month + 1) %}
+    {% set day_date = month.replace(day=day).isoformat() %}
+    <div class="calendar-day">
+      <div class="calendar-date-row"><strong>{{ day }}</strong><a href="{{ url_for('planner', date=day_date) }}" aria-label="Plan dnia {{ day_date }}"><i class="bi bi-plus-circle"></i></a></div>
+      {# Filtr pętli wybiera tylko zadania przypisane do aktualnej daty komórki. #}
+      {% for task in tasks if task.date == day_date %}
+      <a class="calendar-task" href="{{ url_for('task_edit', task_id=task.id) }}" style="--task: {{ task.category_color or '#7A9B76' }}" title="{{ task.name }}">
+        {{ task.time or '' }} {{ task.name }}{% if task.status == 'wykonane' %} ✓{% endif %}
+      </a>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
 </section>
 {% endblock %}

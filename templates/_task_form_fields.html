@@ -1,0 +1,71 @@
+{# Wspólne pola formularza dodawania i edycji zadania. Użycie include pozwala
+   Jinja2 wyrenderować ten sam fragment w obu widokach i ograniczyć duplikację.
+   task jest None podczas dodawania lub rekordem sqlite.Row podczas edycji.
+   Pola name są nazwami kluczy w request.form, które backend odczytuje po POST. #}
+<div class="row g-3">
+  {# value wypełnia formularz istniejącymi danymi podczas edycji; przy nowym
+     zadaniu wyrażenie warunkowe pozostawia pole puste. required to walidacja HTML,
+     a serwer ponownie sprawdza te dane w save_task(). #}
+  <div class="col-md-8">
+    <label class="form-label">Nazwa</label>
+    <input class="form-control" name="name" value="{{ task.name if task else '' }}" placeholder="Nazwa zadania" required>
+  </div>
+  <div class="col-md-4">
+    <label class="form-label">Priorytet</label>
+    <select class="form-select" name="priority" aria-label="Pilność zadania">
+      <option value="1" {{ 'selected' if task and task.priority == 1 }}>Niski</option>
+      <option value="2" {{ 'selected' if not task or task.priority == 2 }}>Średni</option>
+      <option value="3" {{ 'selected' if task and task.priority >= 3 }}>Wysoki</option>
+    </select>
+  </div>
+  {# Select przekazuje jedną wartość priority; backend parsuje ją na int i
+     sprawdza, czy mieści się w dozwolonym zbiorze. #}
+  <div class="col-md-4">
+    <label class="form-label">Data</label>
+    <input class="form-control" type="date" name="date" value="{{ task.date if task else selected_date.isoformat() }}" required>
+  </div>
+  <div class="col-md-4">
+    <label class="form-label">Kategoria</label>
+    <select class="form-select" name="category_id">
+      <option value="">Bez kategorii</option>
+      {% for category in categories %}
+      <option value="{{ category.id }}" {{ 'selected' if task and task.category_id == category.id }}>{{ category.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="col-md-4">
+    <label class="form-label">Godzina</label>
+    <input class="form-control" type="time" name="time" value="{{ task.time if task and task.time else '' }}">
+  </div>
+  <div class="col-md-6">
+    <label class="form-label">Termin</label>
+    <input class="form-control" type="date" name="due_date" value="{{ task.due_date if task and task.due_date else '' }}">
+  </div>
+  {# Klasy recurrence-control i recurrence-days są używane przez app.js do
+     pokazywania dni tygodnia wyłącznie wtedy, gdy wybrano powtarzanie weekly. #}
+  <div class="col-md-6">
+    <label class="form-label">Powtarzanie</label>
+    <select class="form-select recurrence-control" name="recurrence">
+      <option value="none" {{ 'selected' if not task or task.recurrence == 'none' }}>Jednorazowe</option>
+      <option value="daily" {{ 'selected' if task and task.recurrence == 'daily' }}>Codziennie</option>
+      <option value="weekly" {{ 'selected' if task and task.recurrence == 'weekly' }}>Wybrane dni tygodnia</option>
+    </select>
+  </div>
+  <div class="col-12 recurrence-days {{ 'd-none' if not task or task.recurrence != 'weekly' }}">
+    <label class="form-label">Dni powtarzania</label>
+    {# Rekord przechowuje wybrane dni jako tekst rozdzielony przecinkami;
+       split tworzy listę, którą warunek checked porównuje z wartością checkboxa. #}
+    {% set selected_days = (task.recurrence_days or '').split(',') if task else [] %}
+    <div class="d-flex flex-wrap gap-2">
+      {# Pętla tworzy siedem checkboxów z ISO-numerem dnia i polską etykietą;
+         request.form.getlist() odczyta zaznaczone wartości po stronie Pythona. #}
+      {% for value, day in [('1','Poniedziałek'),('2','Wtorek'),('3','Środa'),('4','Czwartek'),('5','Piątek'),('6','Sobota'),('7','Niedziela')] %}
+      <label class="form-check"><input class="form-check-input" type="checkbox" name="recurrence_days" value="{{ value }}" {{ 'checked' if value in selected_days }}><span class="form-check-label">{{ day }}</span></label>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="col-12">
+    <label class="form-label">Opis</label>
+    <textarea class="form-control" name="description" rows="3" placeholder="Opis (opcjonalnie)">{{ task.description if task else '' }}</textarea>
+  </div>
+</div>
