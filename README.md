@@ -1,105 +1,121 @@
-# LifeTrack – osobisty asystent codzienności i realizacji celów
 
-LifeTrack to pełna aplikacja internetowa do organizowania dnia, zadań, notatek, nawyków i celów. Została przygotowana jako projekt zaliczeniowy na kierunku Analityka Gospodarcza w oparciu o Flask i SQLite.
+# LifeTrack – osobisty asystent codzienności
 
-## Charakterystyka i funkcjonalności
+LifeTrack to aplikacja internetowa, która pomaga organizować codzienne obowiązki, planować zadania, budować nawyki i realizować własne cele. Łączy funkcje kalendarza, planera dziennego oraz trackera postępów w jednym miejscu.
 
-- rejestracja i logowanie z haszowanymi hasłami oraz izolacją danych,
-- konfigurator początkowy,
-- dashboard „Dzisiaj” z zadaniami, zaległościami, nawykami i celami,
-- miesięczny kalendarz z przejściem do planera dnia,
-- planer dzienny z priorytetami, kategoriami i notatkami,
-- cele ilościowe, wartościowe, czasowe i inne,
-- nawyki z dziennymi wpisami i jednostkami,
-- własne i domyślne kategorie,
-- statystyki z filtrami, wykresami i eksportem CSV,
-- ochronę formularzy przed CSRF i parametryzowane zapytania SQL.
+Celem aplikacji jest ułatwienie codziennego funkcjonowania, lepsza organizacja czasu oraz zwiększenie systematyczności w realizowaniu własnych planów.
 
-Baza pozwala zapisywać cykliczność zadań w polach `recurrence`, `recurrence_interval` i `recurrence_days`. Pełne generowanie przyszłych wystąpień, edycja pojedynczego wystąpienia i zakończenie serii są planowanym dalszym modułem.
+## Funkcjonalności aplikacji
 
-## Technologie
+### Plan dnia
 
-Python 3, Flask, Jinja2, SQLite i `sqlite3`, HTML5, CSS3, Bootstrap 5, Bootstrap Icons, JavaScript, Chart.js oraz Werkzeug.
+- Dodawanie, edytowanie i usuwanie zadań.
+- Określanie priorytetu, kategorii, daty i opcjonalnej godziny.
+- Planowanie zadań jednorazowych i cyklicznych.
+- Oznaczanie wykonanych zadań.
+- Dodawanie notatek dziennych.
+- Monitorowanie realizacji planu dnia.
 
-## Architektura
+### Kalendarz
 
-- `app.py` – konfiguracja, routing, sesje i CRUD,
-- `database.py` – połączenie SQLite i inicjalizacja schematu,
-- `templates/` – szablony Jinja2 dziedziczące po `base.html`,
-- `static/css/style.css` – wygląd aplikacji,
-- `static/js/app.js` – wykresy Chart.js,
-- `tests/` – testy Flask z tymczasową bazą SQLite.
+- Przegląd zaplanowanych zadań w widoku miesięcznym.
+- Przechodzenie pomiędzy miesiącami.
+- Wyświetlanie planu wybranego dnia.
+- Dodawanie i edytowanie wydarzeń.
 
-## Schemat bazy danych
+### Cele i nawyki
 
-- `users 1—N categories/tasks/goals/habits/notes/reminders/settings`,
-- `categories 1—N tasks/goals/habits`,
-- `goals 1—N goal_entries`,
-- `habits 1—N habit_logs`,
-- `tasks 1—N task_occurrences`,
-- `users 1—1 settings`.
+- Tworzenie własnych celów i określanie ich wartości docelowych.
+- Wybór okresu realizacji: tydzień, miesiąc, kwartał lub rok.
+- Automatyczne wyznaczanie daty zakończenia.
+- Dodawanie informacji o osiągniętych postępach.
+- Monitorowanie realizacji za pomocą pasków postępu.
+- Przegląd historii osiągnięć.
 
-Schemat wykorzystuje klucze główne i obce, ograniczenia `UNIQUE`, indeksy dat oraz usuwanie kaskadowe.
+Użytkownik może monitorować dowolne cele, np. liczbę przeczytanych książek, wykonanych treningów, godzin nauki lub zgromadzonych oszczędności.
 
-## Instalacja i uruchomienie
+### Statystyki
 
-Wymagany Python 3.10 lub nowszy.
+- Podsumowanie wykonanych i niewykonanych zadań.
+- Analiza realizacji zadań według kategorii.
+- Monitorowanie postępów w realizacji celów.
+- Prezentacja danych w formie wykresów.
+- Filtrowanie wyników według okresu.
+
+## Wykorzystane technologie
+
+| Technologia | Zastosowanie |
+|---|---|
+| Python | Logika aplikacji i przetwarzanie danych |
+| Flask | Tworzenie aplikacji internetowej |
+| SQLite | Przechowywanie danych |
+| SQL | Pobieranie, dodawanie i modyfikowanie danych |
+| HTML i CSS | Struktura i wygląd strony |
+| Bootstrap 5 | Estetyczny i responsywny interfejs |
+| Jinja2 | Dynamiczne wyświetlanie danych |
+| JavaScript | Interaktywne elementy aplikacji |
+| Chart.js | Tworzenie wykresów |
+
+## Baza danych
+
+Aplikacja wykorzystuje relacyjną bazę danych SQLite, w której przechowywane są zadania, kategorie, cele, historia postępów oraz notatki.
+
+Dane są zapisywane automatycznie, dzięki czemu użytkownik może powrócić do wcześniej utworzonych planów i monitorować swoje osiągnięcia w czasie.
+
+Aplikacja nie wymaga zakładania konta ani logowania. Dane poszczególnych użytkowników są rozdzielane za pomocą anonimowych profili powiązanych z przeglądarką.
+
+## Struktura projektu
+
+- `app.py` – główna logika aplikacji i obsługa jej funkcjonalności.
+- `database.py` – tworzenie i obsługa bazy danych.
+- `templates/` – szablony stron HTML.
+- `static/css/` – wygląd aplikacji.
+- `static/js/` – interaktywne funkcje i wykresy.
+- `tests/` – testy poprawności działania.
+- `requirements.txt` – lista wymaganych bibliotek.
+- `README.md` – opis projektu.
+
+## Uruchomienie aplikacji
+
+Do uruchomienia aplikacji wymagany jest Python 3.10 lub nowszy.
+
+Zainstaluj wymagane biblioteki:
 
 ```bash
 pip install -r requirements.txt
+```
+
+Uruchom aplikację:
+
+```bash
 python -m flask --app app run --host=0.0.0.0
 ```
 
-Alternatywnie:
+Aplikacja działa na porcie 5000. Baza danych jest tworzona automatycznie podczas pierwszego uruchomienia.
 
-```bash
-python app.py
-```
+W środowisku GitHub Codespaces aplikację można otworzyć bezpośrednio w przeglądarce za pomocą zakładki Ports.
 
-Przy pierwszym uruchomieniu baza i domyślne kategorie są tworzone automatycznie. Przed wdrożeniem ustaw klucz sesji:
+Przed publicznym wdrożeniem należy skonfigurować stały, poufny klucz sesji `LIFETRACK_SECRET_KEY`.
 
-```bash
-export LIFETRACK_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
-```
+## Zastosowane rozwiązania programistyczne
 
-## Testy
+Podczas tworzenia aplikacji wykorzystano:
 
-```bash
-pytest -q
-```
+- funkcje, pętle i instrukcje warunkowe,
+- operacje na datach i czasie,
+- routing Flask oraz metody GET i POST,
+- formularze i walidację danych,
+- operacje CRUD na bazie danych,
+- parametryzowane zapytania SQL,
+- filtrowanie, grupowanie i analizę danych,
+- dziedziczenie szablonów Jinja2,
+- dynamiczne generowanie wykresów,
+- obsługę błędów i wyjątków.
 
-## GitHub Codespaces
+## Możliwości dalszego rozwoju
 
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python -m flask --app app run --host=0.0.0.0 --port=5000
-```
+W przyszłości aplikacja może zostać rozszerzona o powiadomienia, synchronizację danych pomiędzy urządzeniami, dodatkowe statystyki oraz możliwość eksportowania raportów.
 
-Następnie otwórz port `5000`.
+---
 
-## PythonAnywhere
-
-1. Utwórz aplikację webową typu Flask.
-2. Sklonuj repozytorium do katalogu projektu.
-3. Utwórz środowisko wirtualne i zainstaluj `requirements.txt`.
-4. W WSGI zaimportuj `from app import app as application`.
-5. Ustaw `LIFETRACK_SECRET_KEY` jako zmienną środowiskową.
-6. Przeładuj aplikację. Katalog projektu musi umożliwiać zapis lokalnej bazy SQLite.
-
-## Techniki i moduł analityczny
-
-Kod wykorzystuje funkcje i klasy pomocnicze, type hints, dekoratory tras wymagających logowania, wyjątki, operacje daty i czasu, instrukcje warunkowe i `match-case`, parametryzowane zapytania SQL oraz dziedziczenie szablonów Jinja2.
-
-Moduł statystyczny oblicza odsetek wykonanych zadań, ważony wskaźnik priorytetów, liczbę wykonanych i pozostałych zadań, realizację według kategorii oraz zapisane nawyki i cele. Dostępne są okresy tygodniowy, miesięczny, kwartalny, roczny i własny oraz eksport CSV.
-
-## Dalszy rozwój
-
-- automatyczne tworzenie wystąpień zadań cyklicznych,
-- edycja jednego wystąpienia i zakończenie serii,
-- przypomnienia i opcjonalne powiadomienia przeglądarkowe,
-- pełne serie nawyków i najdłuższa seria,
-- rozbudowane formularze finansów, zdrowia, nauki i aktywności,
-- wykresy liniowe i kwartalne raporty,
-- PWA.
+LifeTrack powstał z myślą o osobach, które chcą lepiej organizować swoją codzienność, rozwijać dobre nawyki i świadomie monitorować realizację własnych celów.
