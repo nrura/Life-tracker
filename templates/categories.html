@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Kategorie – LifeTrack{% endblock %}
+{% block content %}
+<header class="page-header"><div><span class="eyebrow">Organizacja</span><h1>Kategorie</h1></div></header>
+<div class="row g-4"><div class="col-lg-7"><section class="card section-card">{% for category in categories %}<div class="compact-row"><span><i class="bi {{ category.icon }} me-2" style="color: {{ category.color }}"></i>{{ category.name }}</span><span class="color-dot" style="background: {{ category.color }}"></span></div>{% endfor %}</section></div>
+<div class="col-lg-5"><section class="card section-card"><h2>Dodaj kategorię</h2><form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><label class="form-label">Nazwa</label><input class="form-control mb-3" name="name" required><label class="form-label">Kolor</label><input type="color" class="form-control form-control-color mb-3" name="color" value="#7A9B76"><label class="form-label">Ikona Bootstrap</label><input class="form-control mb-3" name="icon" value="bi-circle"><button class="btn btn-sage">Dodaj kategorię</button></form></section></div></div>
+{% endblock %}

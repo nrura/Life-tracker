@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Statystyki – LifeTrack{% endblock %}
+{% block content %}
+<header class="page-header"><div><span class="eyebrow">Analiza danych</span><h1>Statystyki</h1></div><a class="btn btn-outline-sage" href="{{ url_for('statistics_export', start=start.isoformat(), end=end.isoformat()) }}"><i class="bi bi-download"></i> Eksportuj CSV</a></header>
+<form class="card filter-card mb-4" method="get"><div class="row g-2 align-items-end"><div class="col-md-3"><label class="form-label">Zakres</label><select class="form-select" name="period"><option value="week" {{ 'selected' if period=='week' }}>Tydzień</option><option value="month" {{ 'selected' if period=='month' }}>Miesiąc</option><option value="quarter" {{ 'selected' if period=='quarter' }}>Kwartał</option><option value="year" {{ 'selected' if period=='year' }}>Rok</option></select></div><div class="col-md-3"><label class="form-label">Od</label><input type="date" class="form-control" name="start" value="{{ start.isoformat() }}"></div><div class="col-md-3"><label class="form-label">Do</label><input type="date" class="form-control" name="end" value="{{ end.isoformat() }}"></div><div class="col-md-3"><button class="btn btn-sage w-100">Filtruj</button></div></div></form>
+<div class="row g-3 mb-4">
+<div class="col-md-3"><div class="metric-card"><i class="bi bi-check2-square"></i><div><strong>{{ percent }}%</strong><span>realizacja zadań</span></div></div></div>
+<div class="col-md-3"><div class="metric-card"><i class="bi bi-speedometer"></i><div><strong>{{ weighted_percent }}%</strong><span>ważony wskaźnik</span></div></div></div>
+<div class="col-md-3"><div class="metric-card"><i class="bi bi-check-lg"></i><div><strong>{{ done }}</strong><span>wykonane</span></div></div></div>
+<div class="col-md-3"><div class="metric-card"><i class="bi bi-hourglass"></i><div><strong>{{ total - done }}</strong><span>pozostałe</span></div></div></div>
+</div>
+<div class="row g-4">
+<div class="col-lg-7"><section class="card section-card"><h2>Zadania według kategorii</h2><canvas id="categoryChart"></canvas></section></div>
+<div class="col-lg-5"><section class="card section-card"><h2>Regularność nawyków</h2>{% for habit in habit_stats %}<div class="goal-mini"><div class="d-flex justify-content-between"><strong>{{ habit.name }}</strong><span>{{ habit.logs }} dni</span></div><div class="progress"><div class="progress-bar" style="width: {{ [habit.logs * 10, 100]|min }}%"></div></div></div>{% else %}<p class="empty-state">Brak zapisów w tym okresie.</p>{% endfor %}</section></div>
+</div>
+<script id="chartCategoryData" type="application/json">{{ {"labels": category_stats|map(attribute='name')|list, "done": category_stats|map(attribute='done')|list, "total": category_stats|map(attribute='total')|list}|tojson }}</script>
+{% endblock %}
